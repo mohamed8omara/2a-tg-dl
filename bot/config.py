@@ -72,6 +72,7 @@ class Config:
     log_level: str = "INFO"
     telegram_api_base: str = ""
     ffmpeg_path: str = ""
+    apify_token: str = ""
 
     @property
     def max_upload_bytes(self) -> int:
@@ -124,4 +125,5 @@ def load_config(env_path: str | Path | None = None) -> Config:
         log_level=values.get("LOG_LEVEL", "INFO").upper() or "INFO",
         telegram_api_base=values.get("TELEGRAM_API_BASE", "").strip(),
         ffmpeg_path=values.get("FFMPEG_PATH", "").strip(),
+        apify_token=values.get("APIFY_TOKEN", "").strip(),
     )

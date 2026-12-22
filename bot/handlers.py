@@ -518,7 +518,7 @@ class Bot:
         return await asyncio.to_thread(
             downloader.download,
             self.cfg,
-            pending.url,
+            pending.info.resolved_url or pending.url,
             job_dir,
             height=height,
             audio=audio,

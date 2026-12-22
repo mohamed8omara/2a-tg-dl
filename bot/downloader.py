@@ -12,7 +12,7 @@ from typing import Callable
 
 import yt_dlp
 
-from . import i18n
+from . import apify, i18n
 from .config import Config
 from .formats import (
     QUALITY_LADDER,
@@ -96,6 +96,7 @@ class MediaInfo:
     subtitles: list[Subtitle] = field(default_factory=list)
     audio_tracks: list[AudioTrack] = field(default_factory=list)
     single_format: bool = False
+    resolved_url: str | None = None
 
 
 @dataclass
@@ -236,6 +237,9 @@ def probe(cfg: Config, url: str) -> MediaInfo:
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(target, download=False)
     except yt_dlp.utils.DownloadError as exc:
+        fallback = _apify_fallback(cfg, url) if _is_threads(url) else None
+        if fallback is not None:
+            return fallback
         raise _translate(exc) from exc
     except Exception as exc:  # noqa: BLE001 - yt-dlp raises plenty of types
         raise DownloadError(i18n.ERROR_GENERIC.format(reason=str(exc)[:300])) from exc
@@ -280,6 +284,25 @@ def probe(cfg: Config, url: str) -> MediaInfo:
         subtitles=_subtitle_options(info),
         audio_tracks=_audio_tracks(info),
         single_format=single,
+    )
+
+
+def _apify_fallback(cfg: Config, url: str) -> MediaInfo | None:
+    """Rescue a Threads post through Apify when the free path failed."""
+    link = apify.fetch_threads_video(cfg, url)
+    if not link:
+        return None
+    post_id = threads_post_id(url) or ""
+    size = _head_size({"url": link})
+    estimates = {QUALITY_LADDER[0]: size} if size else {}
+    log.info("ثريدز اتحل عن طريق Apify (%s)", size)
+    return MediaInfo(
+        url=url,
+        title=f"ثريدز {post_id}".strip(),
+        extractor="Apify",
+        estimates=estimates,
+        single_format=True,
+        resolved_url=link,
     )
 
 
