@@ -1,8 +1,14 @@
 """Who is allowed to use this bot.
 
-The first person who sends /start becomes the owner and is written to a small
-JSON file next to the bot, so the bot stays private even though its username is
-public. Extra people can be added through ALLOWED_USERS in config.env.
+The owner is exactly ``OWNER_ID`` from config.env. Nothing else can make
+somebody the owner, and no message from a stranger can.
+
+If ``OWNER_ID`` is missing the bot **fails closed**: it answers nobody and
+tells the operator to set ``OWNER_ID``. That way a freshly deployed bot with a
+public username can never be claimed by whoever finds it first.
+
+``data/owner.json`` is still used, but only for the extra users the owner
+allows (``/adduser``); a legacy ``owner`` key in it is ignored.
 """
 
 from __future__ import annotations
@@ -17,9 +23,15 @@ log = logging.getLogger(__name__)
 
 
 class Access:
-    def __init__(self, path: Path, extra_users: list[int] | None = None):
+    def __init__(
+        self,
+        path: Path,
+        extra_users: list[int] | None = None,
+        owner_id: int | None = None,
+    ):
         self.path = Path(path)
         self.extra_users = list(extra_users or [])
+        self.fixed_owner = int(owner_id) if owner_id else None
         self._lock = threading.Lock()
 
     # ---------- storage ----------
@@ -52,8 +64,12 @@ class Access:
 
     @property
     def owner(self) -> int | None:
-        owner = self._read().get("owner")
-        return int(owner) if owner else None
+        return self.fixed_owner
+
+    @property
+    def configured(self) -> bool:
+        """False when nobody is the owner yet: the bot refuses everyone."""
+        return self.owner is not None
 
     def allowed(self) -> list[int]:
         data = self._read()
@@ -61,26 +77,10 @@ class Access:
         users.update(self.extra_users)
         return sorted(users)
 
-    def claim(self, user_id: int) -> bool:
-        """Make user_id the owner if there is none yet. True when it just did."""
-        with self._lock:
-            data = self._read()
-            if data.get("owner"):
-                return False
-            data["owner"] = int(user_id)
-            self._write(data)
-            log.info("المالك اتسجل: %s", user_id)
-            return True
-
     def can_use(self, user_id: int) -> bool:
-        """True when this user may use the bot.
-
-        Before anyone claims the bot it stays open, so the owner can claim it
-        with the very first /start.
-        """
         owner = self.owner
         if owner is None:
-            return True
+            return False
         return user_id == owner or user_id in self.allowed()
 
     def add(self, user_id: int) -> bool:

@@ -45,6 +45,16 @@ def _as_int(name: str, value: str, default: int, minimum: int = 0) -> int:
     return parsed
 
 
+def _as_optional_id(value: str) -> int | None:
+    value = (value or "").strip()
+    if not value:
+        return None
+    try:
+        return int(value)
+    except ValueError as exc:
+        raise ConfigError(f"OWNER_ID لازم يكون رقم تلجرام صحيح، مش {value!r}") from exc
+
+
 def _as_ids(value: str) -> list[int]:
     ids: list[int] = []
     for chunk in value.replace(";", ",").split(","):
@@ -67,6 +77,9 @@ class Config:
     max_links_per_message: int = 3
     allowed_user_ids: list[int] = field(default_factory=list)
     owner_file: Path = Path("data/owner.json")
+    owner_id: int | None = None
+    apify_monthly_limit: int = 100
+    apify_usage_file: Path = Path("data/apify_usage.json")
     cookies_file: Path | None = None
     download_dir: Path = Path("downloads")
     log_level: str = "INFO"
@@ -121,6 +134,11 @@ def load_config(env_path: str | Path | None = None) -> Config:
             values.get("ALLOWED_USERS") or values.get("ALLOWED_USER_IDS", "")
         ),
         owner_file=Path(values.get("OWNER_FILE") or "data/owner.json"),
+        owner_id=_as_optional_id(values.get("OWNER_ID", "")),
+        apify_monthly_limit=_as_int(
+            "APIFY_MONTHLY_LIMIT", values.get("APIFY_MONTHLY_LIMIT", ""), 100, 0
+        ),
+        apify_usage_file=Path(values.get("APIFY_USAGE_FILE") or "data/apify_usage.json"),
         cookies_file=cookies,
         download_dir=Path(values.get("DOWNLOAD_DIR", "downloads") or "downloads"),
         log_level=values.get("LOG_LEVEL", "INFO").upper() or "INFO",

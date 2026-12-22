@@ -80,7 +80,7 @@ class PendingStore:
 class Bot:
     def __init__(self, cfg: Config, access: Access | None = None):
         self.cfg = cfg
-        self.access = access or Access(cfg.owner_file, cfg.allowed_user_ids)
+        self.access = access or Access(cfg.owner_file, cfg.allowed_user_ids, cfg.owner_id)
         self.pending = PendingStore()
         self.semaphore = asyncio.Semaphore(cfg.max_concurrent_downloads)
         self.busy_users: set[int] = set()
@@ -99,15 +99,12 @@ class Bot:
         if user is None or message is None:
             return
 
-        if self.access.owner is None and self.access.claim(user.id):
-            log.info("أول مستخدم بقى المالك: %s", user.id)
-            await message.reply_text(i18n.OWNER_CLAIMED.format(user_id=user.id))
-            await message.reply_text(
-                i18n.START.format(name=(user.first_name or "يا صاحبي"))
-            )
+        if not self.access.configured:
+            await message.reply_text(i18n.NOT_CONFIGURED)
             return
 
         if not self._gate(user.id):
+            log.info("مستخدم مرفوض: %s", user.id)
             await message.reply_text(i18n.NOT_ALLOWED)
             return
 
@@ -125,16 +122,26 @@ class Bot:
         )
 
     async def whoami(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """Always answers, even before the bot is configured: this is how the
+        owner finds their own id to put in OWNER_ID."""
         user = update.effective_user
         chat = update.effective_chat
         if user is None:
             return
-        role = "المالك" if user.id == self.access.owner else "مستخدم مسموح"
-        if not self._gate(user.id):
+        owner = self.access.owner
+        if owner is None:
+            role = "البوت لسه ما اتظبطش (مفيش مالك محدد)"
+        elif user.id == owner:
+            role = "المالك"
+        elif self._gate(user.id):
+            role = "مستخدم مسموح"
+        else:
             role = "مش مسموح"
-        await update.effective_message.reply_text(
-            f"user id: {user.id}\nchat id: {chat.id}\n{role}"
-        )
+
+        text = f"user id: {user.id}\nchat id: {chat.id}\n{role}"
+        if owner is None:
+            text += f"\n\nحط السطر ده في config.env وأعد التشغيل:\nOWNER_ID={user.id}"
+        await update.effective_message.reply_text(text)
 
     async def ping(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         user = update.effective_user
@@ -183,6 +190,9 @@ class Bot:
         if message is None or user is None:
             return
 
+        if not self.access.configured:
+            await message.reply_text(i18n.NOT_CONFIGURED)
+            return
         if not self._gate(user.id):
             log.info("مستخدم مرفوض: %s", user.id)
             await message.reply_text(i18n.NOT_ALLOWED)
@@ -280,6 +290,9 @@ class Bot:
             return
         await query.answer()
 
+        if not self.access.configured:
+            await query.edit_message_text(i18n.NOT_CONFIGURED)
+            return
         if not self._gate(user.id):
             await query.edit_message_text(i18n.NOT_ALLOWED)
             return

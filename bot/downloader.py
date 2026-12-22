@@ -297,6 +297,9 @@ def _apify_fallback(cfg: Config, url: str) -> MediaInfo | None:
     except apify.ApifyLimitReached:
         log.warning("حد Apify المجاني خلص")
         raise DownloadError(i18n.APIFY_LIMIT) from None
+    except apify.ApifyCapReached as exc:
+        log.warning("وصلنا لحد استدعاءات Apify: %s", exc)
+        raise DownloadError(i18n.APIFY_CAP) from None
     if media is None:
         return None
     post_id = threads_post_id(url) or ""

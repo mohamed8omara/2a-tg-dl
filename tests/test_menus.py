@@ -74,8 +74,14 @@ def _info() -> MediaInfo:
     )
 
 
-def _bot(owner_file=None) -> Bot:
-    return Bot(Config(bot_token="1:x", owner_file=Path(owner_file or "data/owner.json")))
+def _bot(owner_file=None, owner_id=None) -> Bot:
+    return Bot(
+        Config(
+            bot_token="1:x",
+            owner_file=Path(owner_file or "data/owner.json"),
+            owner_id=owner_id,
+        )
+    )
 
 
 def _buttons(markup):
@@ -96,7 +102,7 @@ def test_menu_shows_sizes_and_extra_buttons(tmp_path):
 
 
 def test_subtitle_menu_then_choice_updates_the_header(tmp_path):
-    bot = _bot(tmp_path / "owner.json")
+    bot = _bot(tmp_path / "owner.json", owner_id=111)
     pending = bot.pending.put("u", _info(), user_id=111)
     message = StubMessage()
 
@@ -115,7 +121,7 @@ def test_subtitle_menu_then_choice_updates_the_header(tmp_path):
 
 
 def test_audio_menu_then_choice(tmp_path):
-    bot = _bot(tmp_path / "owner.json")
+    bot = _bot(tmp_path / "owner.json", owner_id=111)
     pending = bot.pending.put("u", _info(), user_id=111)
     message = StubMessage()
 
@@ -144,8 +150,7 @@ def test_no_subtitle_button_when_none_available(tmp_path):
 
 
 def test_stranger_is_refused(tmp_path):
-    bot = _bot(tmp_path / "owner.json")
-    bot.access.claim(111)
+    bot = _bot(tmp_path / "owner.json", owner_id=111)
     message = StubMessage()
     update = StubUpdate(user=StubUser(user_id=999), message=message)
     asyncio.run(bot.on_message(update, None))
@@ -153,8 +158,7 @@ def test_stranger_is_refused(tmp_path):
 
 
 def test_owner_is_allowed(tmp_path):
-    bot = _bot(tmp_path / "owner.json")
-    bot.access.claim(111)
+    bot = _bot(tmp_path / "owner.json", owner_id=111)
     message = StubMessage()
     update = StubUpdate(user=StubUser(user_id=111), message=message)
     asyncio.run(bot.on_message(update, None))

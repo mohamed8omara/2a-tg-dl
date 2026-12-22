@@ -10,9 +10,12 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
+from pathlib import Path
 
 from .config import Config
 from .platforms import Platform, detect_platform
@@ -27,6 +30,55 @@ VIDEO_EXTENSIONS = {"mp4", "mov", "m4v", "webm"}
 
 class ApifyLimitReached(Exception):
     """The Apify account hit its free monthly usage limit."""
+
+
+class ApifyCapReached(Exception):
+    """The bot's own monthly call cap was reached before spending anything."""
+
+
+class UsageTracker:
+    """Counts Apify calls per calendar month so the bot caps itself."""
+
+    def __init__(self, path: Path, limit: int):
+        self.path = Path(path)
+        self.limit = int(limit or 0)
+
+    def _month(self) -> str:
+        return time.strftime("%Y-%m")
+
+    def _read(self) -> dict:
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+        except (OSError, ValueError):
+            pass
+        return {}
+
+    def _write(self, data: dict) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data), encoding="utf-8")
+        os.replace(tmp, self.path)
+        try:
+            self.path.chmod(0o600)
+        except OSError:
+            pass
+
+    def count(self) -> int:
+        data = self._read()
+        if data.get("month") != self._month():
+            return 0
+        return int(data.get("count") or 0)
+
+    def take(self) -> int:
+        """Reserve one call for this month. Raises when the cap is reached."""
+        used = self.count()
+        if self.limit and used >= self.limit:
+            raise ApifyCapReached(f"{used}/{self.limit}")
+        used += 1
+        self._write({"month": self._month(), "count": used})
+        return used
 
 
 @dataclass
@@ -45,6 +97,9 @@ def fetch_threads_media(cfg: Config, url: str) -> ApifyMedia | None:
     if detect_platform(url) is not Platform.THREADS:
         log.info("Apify متخطّى: اللينك مش ثريدز")
         return None
+
+    tracker = UsageTracker(cfg.apify_usage_file, cfg.apify_monthly_limit)
+    tracker.take()
 
     name = cfg.apify_actor or DEFAULT_ACTOR
     actor = name.replace("/", "~")

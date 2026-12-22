@@ -40,11 +40,16 @@ def check(cfg: Config | None, error: str | None, test_url: str | None) -> int:
         print(f"كوكيز        : {cfg.cookies_file or 'مفيش'}")
         from .access import Access
 
-        access = Access(cfg.owner_file, cfg.allowed_user_ids)
+        access = Access(cfg.owner_file, cfg.allowed_user_ids, cfg.owner_id)
         owner = access.owner
-        print(f"المالك       : {owner if owner else 'لسه محدش عمل /start'}")
+        if owner is None:
+            print("المالك       : ✗ مفيش مالك محدد — البوت مش هيقبل أي حد")
+            print("              حط OWNER_ID=<رقمك> في config.env (الرقم من /id)")
+        else:
+            print(f"المالك       : {owner}  (من OWNER_ID في config.env)")
         extra = [u for u in access.allowed() if u != owner]
         print("مسموح إضافي  : " + (", ".join(str(u) for u in extra) if extra else "مفيش"))
+        print(f"حد Apify     : {cfg.apify_monthly_limit} استدعاء/شهر")
 
     if test_url and cfg:
         print(f"\nبجرّب استخراج بيانات: {test_url}")
@@ -84,6 +89,16 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     setup_logging(cfg.log_level)
+
+    from .access import Access
+
+    if Access(cfg.owner_file, cfg.allowed_user_ids, cfg.owner_id).owner is None:
+        print(
+            "\n⚠️  OWNER_ID مش متحدد في config.env — البوت مش هيقبل أي حد.\n"
+            "    ابعت /id للبوت وهيرد عليك برقمك، حطه في config.env وأعد التشغيل.\n",
+            file=sys.stderr,
+        )
+
     from .main import run
 
     run(cfg)
