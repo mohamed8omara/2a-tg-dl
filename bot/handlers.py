@@ -222,7 +222,11 @@ class Bot:
         cfg = self.cfg
         message: Message = query.message
         audio = choice == "a"
-        height = None if audio else int(choice)
+        try:
+            height = None if audio else int(choice)
+        except ValueError:
+            await _safe_edit(query, "اختيار مش معروف. ابعت اللينك تاني.")
+            return
 
         if user_id in self.busy_users:
             await query.edit_message_text(i18n.QUEUE_BUSY)
@@ -231,46 +235,48 @@ class Bot:
         job_dir = Path(cfg.download_dir) / pending.token
 
         try:
-            async with self.semaphore:
-                await query.edit_message_text(
-                    i18n.DOWNLOADING.format(
-                        title=_escape(pending.info.title), percent=0, speed=""
-                    ),
-                    parse_mode=ParseMode.HTML,
-                    reply_markup=cancel_keyboard(pending.token),
-                )
-                await self._chat_action(message, ChatAction.UPLOAD_VIDEO)
+            try:
+                async with self.semaphore:
+                    await query.edit_message_text(
+                        i18n.DOWNLOADING.format(
+                            title=_escape(pending.info.title), percent=0, speed=""
+                        ),
+                        parse_mode=ParseMode.HTML,
+                        reply_markup=cancel_keyboard(pending.token),
+                    )
+                    await self._chat_action(message, ChatAction.UPLOAD_VIDEO)
 
-                result, downgraded = await self._download_with_ladder(
-                    pending, job_dir, message, audio=audio, height=height
-                )
-        except downloader.DownloadError as exc:
-            await _safe_edit(query, exc.message)
-            return
-        except Exception:  # noqa: BLE001
-            log.exception("download job failed")
-            await _safe_edit(query, i18n.ERROR_GENERIC.format(reason="خطأ غير متوقع"))
-            return
+                    result, downgraded = await self._download_with_ladder(
+                        pending, job_dir, message, audio=audio, height=height
+                    )
+            except downloader.DownloadError as exc:
+                await _safe_edit(query, exc.message)
+                return
+            except Exception:  # noqa: BLE001
+                log.exception("download job failed")
+                await _safe_edit(query, i18n.ERROR_GENERIC.format(reason="خطأ غير متوقع"))
+                return
+
+            try:
+                await query.edit_message_text(i18n.SENDING)
+                caption = result.title
+                if downgraded:
+                    caption += "\n" + i18n.DOWNGRADED.format(
+                        max_mb=cfg.max_upload_mb, height=downgraded
+                    )
+                await self._send_result(message, result, caption, audio=audio)
+                await _safe_edit(query, i18n.DONE_AUDIO if audio else i18n.DONE_VIDEO)
+            except BadRequest as exc:
+                log.warning("send failed: %s", exc)
+                await _safe_edit(query, i18n.ERROR_GENERIC.format(reason=str(exc)[:200]))
+            except TelegramError as exc:
+                log.warning("telegram error: %s", exc)
+                await _safe_edit(query, i18n.ERROR_GENERIC.format(reason=str(exc)[:200]))
         finally:
+            # only after the file has been sent: this removes the temp folder
             self.busy_users.discard(user_id)
             self.cancel_flags.pop(pending.token, None)
             shutil.rmtree(job_dir, ignore_errors=True)
-
-        try:
-            await query.edit_message_text(i18n.SENDING)
-            caption = result.title
-            if downgraded:
-                caption += "\n" + i18n.DOWNGRADED.format(
-                    max_mb=cfg.max_upload_mb, height=downgraded
-                )
-            await self._send_result(message, result, caption, audio=audio)
-            await _safe_edit(query, i18n.DONE_AUDIO if audio else i18n.DONE_VIDEO)
-        except BadRequest as exc:
-            log.warning("send failed: %s", exc)
-            await _safe_edit(query, i18n.ERROR_GENERIC.format(reason=str(exc)[:200]))
-        except TelegramError as exc:
-            log.warning("telegram error: %s", exc)
-            await _safe_edit(query, i18n.ERROR_GENERIC.format(reason=str(exc)[:200]))
 
     async def _download_with_ladder(
         self,

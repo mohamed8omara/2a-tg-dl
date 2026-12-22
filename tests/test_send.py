@@ -88,3 +88,69 @@ def test_keyboard_marks_oversized():
     markup = quality_keyboard("t", options, 50 * 1024 * 1024)
     labels = [button.text for row in markup.inline_keyboard for button in row]
     assert any("⚠️" in label for label in labels)
+
+
+class RecordingBot(StubBot):
+    async def send_chat_action(self, **kwargs):
+        return True
+
+    async def send_video(self, **kwargs):
+        handle = kwargs["video"]
+        data = handle.read()
+        self.calls.append(("video", {"bytes": len(data), **{k: v for k, v in kwargs.items() if k != "video"}}))
+        return True
+
+
+class FakeQuery:
+    def __init__(self, message):
+        self.message = message
+        self.edits: list[str] = []
+
+    async def edit_message_text(self, text, **kwargs):
+        self.edits.append(text)
+
+
+def test_run_job_keeps_file_until_after_send(tmp_path, monkeypatch):
+    """Regression: the temp folder must not be deleted before the upload."""
+    from bot import downloader as dl
+    from bot.handlers import Pending
+
+    def fake_download(cfg, url, out_dir, **kwargs):
+        out_dir.mkdir(parents=True, exist_ok=True)
+        path = out_dir / "clip.mp4"
+        path.write_bytes(b"x" * 4096)
+        return dl.DownloadedFile(path=path, title="Clip", size=4096)
+
+    monkeypatch.setattr(dl, "download", fake_download)
+    cfg = Config(bot_token="1:x", download_dir=str(tmp_path / "dl"))
+    bot = Bot(cfg)
+    pending = Pending(
+        token="tok123", url="u", info=dl.MediaInfo(url="u", title="Clip"), user_id=1
+    )
+    stub = RecordingBot()
+    query = FakeQuery(StubMessage(stub))
+
+    asyncio.run(bot._run_job(query, 1, pending, "720"))
+
+    assert stub.calls and stub.calls[0][0] == "video"
+    assert stub.calls[0][1]["bytes"] == 4096
+    assert not (tmp_path / "dl" / "tok123").exists()
+    assert 1 not in bot.busy_users
+
+
+def test_run_job_reports_download_error(tmp_path, monkeypatch):
+    from bot import downloader as dl
+    from bot.handlers import Pending
+
+    def failing(cfg, url, out_dir, **kwargs):
+        raise dl.DownloadError("الفيديو مش موجود أو اتحذف.")
+
+    monkeypatch.setattr(dl, "download", failing)
+    cfg = Config(bot_token="1:x", download_dir=str(tmp_path / "dl"))
+    bot = Bot(cfg)
+    pending = Pending(token="t2", url="u", info=dl.MediaInfo(url="u", title="X"), user_id=2)
+    stub = RecordingBot()
+    query = FakeQuery(StubMessage(stub))
+    asyncio.run(bot._run_job(query, 2, pending, "480"))
+    assert any("مش موجود" in text for text in query.edits)
+    assert not stub.calls
