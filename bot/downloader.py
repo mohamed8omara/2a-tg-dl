@@ -290,7 +290,11 @@ def probe(cfg: Config, url: str) -> MediaInfo:
 
 def _apify_fallback(cfg: Config, url: str) -> MediaInfo | None:
     """Rescue a Threads post through Apify when the free path failed."""
-    media = apify.fetch_threads_media(cfg, url)
+    try:
+        media = apify.fetch_threads_media(cfg, url)
+    except apify.ApifyLimitReached:
+        log.warning("حد Apify المجاني خلص")
+        raise DownloadError(i18n.APIFY_LIMIT) from None
     if media is None:
         return None
     post_id = threads_post_id(url) or ""

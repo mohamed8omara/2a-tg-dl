@@ -24,6 +24,10 @@ TIMEOUT = 240
 VIDEO_EXTENSIONS = {"mp4", "mov", "m4v", "webm"}
 
 
+class ApifyLimitReached(Exception):
+    """The Apify account hit its free monthly usage limit."""
+
+
 @dataclass
 class ApifyMedia:
     video_url: str
@@ -37,19 +41,16 @@ def fetch_threads_media(cfg: Config, url: str) -> ApifyMedia | None:
     if not cfg.apify_token:
         return None
 
-    actor = (cfg.apify_actor or DEFAULT_ACTOR).replace("/", "~")
+    name = cfg.apify_actor or DEFAULT_ACTOR
+    actor = name.replace("/", "~")
     endpoint = ENDPOINT.format(actor=actor) + f"?token={cfg.apify_token}"
 
-    # Actors disagree on the input shape, so try the known ones in order.
-    payloads = [
-        {"links": [url]},
-        {"startUrls": [url]},
-        {"startUrls": [url], "proxy": {"useApifyProxy": True, "apifyProxyGroups": ["RESIDENTIAL"]}},
-        {"startUrls": [{"url": url}]},
-    ]
-    for payload in payloads:
+    # One run per attempt at most: the second shape is only tried when the
+    # first request did not even go through, so a failed post cannot burn
+    # two runs.
+    for payload in _payloads(name, url):
         items = _post(endpoint, payload)
-        if not items:
+        if items is None:
             continue
         for item in items:
             media = _media_from_item(item)
@@ -60,7 +61,22 @@ def fetch_threads_media(cfg: Config, url: str) -> ApifyMedia | None:
                     media.image_count,
                 )
                 return media
+        return None
     return None
+
+
+def _payloads(actor_name: str, url: str) -> list[dict]:
+    lowered = actor_name.lower()
+    if "epctex" in lowered:
+        return [
+            {
+                "startUrls": [url],
+                "proxy": {"useApifyProxy": True, "apifyProxyGroups": ["RESIDENTIAL"]},
+            }
+        ]
+    if "easyapi" in lowered or "media-downloader" in lowered:
+        return [{"links": [url]}]
+    return [{"startUrls": [url]}, {"links": [url]}]
 
 
 def _media_from_item(item: dict) -> ApifyMedia | None:
@@ -96,6 +112,14 @@ def _media_from_item(item: dict) -> ApifyMedia | None:
     return None
 
 
+def _is_limit_error(text: str) -> bool:
+    lowered = (text or "").lower()
+    return any(
+        word in lowered
+        for word in ("usage", "credit", "limit", "quota", "insufficient", "payment")
+    )
+
+
 def _looks_like_video(link: str) -> bool:
     path = link.split("?")[0].lower()
     return any(path.endswith("." + ext) for ext in VIDEO_EXTENSIONS)
@@ -113,6 +137,8 @@ def _is_video(media: dict) -> bool:
 
 
 def _post(endpoint: str, payload: dict) -> list[dict] | None:
+    """Run the actor once. None means "that payload did not work, try another"."""
+
     data = json.dumps(payload).encode("utf-8")
     request = urllib.request.Request(
         endpoint,
@@ -126,6 +152,10 @@ def _post(endpoint: str, payload: dict) -> list[dict] | None:
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", "replace")[:200]
         log.warning("Apify HTTP %s: %s", exc.code, detail)
+        if exc.code in (401, 402, 403) and _is_limit_error(detail):
+            raise ApifyLimitReached(detail) from exc
+        if exc.code == 402:
+            raise ApifyLimitReached(detail) from exc
         return None
     except Exception:  # noqa: BLE001 - the fallback must never break the bot
         log.warning("Apify request failed", exc_info=True)
@@ -133,6 +163,12 @@ def _post(endpoint: str, payload: dict) -> list[dict] | None:
 
     if isinstance(body, list):
         return [item for item in body if isinstance(item, dict)]
+    if isinstance(body, dict) and body.get("error"):
+        message = str(body.get("error"))
+        if _is_limit_error(message):
+            raise ApifyLimitReached(message)
+        log.warning("Apify error: %s", message[:200])
+        return None
     if isinstance(body, dict):
         items = body.get("data") or body.get("items") or []
         return [item for item in items if isinstance(item, dict)]
