@@ -50,6 +50,26 @@
 
 البوت بيستخدم الرفع المباشر (٥٠ ميجا). لو شغّلت `local Bot API server` حط `MAX_UPLOAD_MB=2000` و`TELEGRAM_API_BASE` في الإعدادات.
 
+## نسخة ويندوز جاهزة (من غير أي تثبيت)
+
+نزّل `2A-DL-Bot-Windows.zip` من [صفحة الإصدارات](https://github.com/mohamed8omara/2a-tg-dl/releases/latest)، أو من اللينك المباشر:
+
+```
+https://github.com/mohamed8omara/2a-tg-dl/releases/latest/download/2A-DL-Bot-Windows.zip
+```
+
+١. فك الضغط (Extract All).
+٢. دبل كليك على `START-HERE.bat` ← هيطلب منك تحط التوكن في `config.env`، احفظه وشغّله تاني.
+٣. سيب الشباك مفتوح، والبوت هيشتغل.
+
+الباكدج جواها بايثون 3.13 + المكتبات + yt-dlp + ffmpeg، فمش محتاج تسطّب أي حاجة. الحد الأدنى: ويندوز 10/11 (64 بت).
+
+لبناء الباكدج من السورس:
+
+```bash
+python tools/build_windows_package.py --out dist/2A-DL-Bot-Windows.zip
+```
+
 ## التشغيل على ويندوز (أسهل طريقة)
 
 ١. نزّل Python 3.10 أو أحدث من [python.org](https://www.python.org/downloads/) وسطّبه، وعلّم على **Add python.exe to PATH** في أول شاشة.
