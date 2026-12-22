@@ -163,7 +163,7 @@ class Bot:
             return
 
         pending = self.pending.put(url, info, user.id)
-        options = build_options(info.estimates, self.cfg.max_upload_bytes)
+        options = build_options(info.estimates)
         caption = i18n.READY.format(
             title=_escape(info.title), duration=i18n.duration_line(info.duration)
         )
@@ -173,7 +173,9 @@ class Bot:
         await status.edit_text(
             caption,
             parse_mode=ParseMode.HTML,
-            reply_markup=quality_keyboard(pending.token, options, self.cfg.max_upload_bytes),
+            reply_markup=quality_keyboard(
+                pending.token, options, self.cfg.max_upload_bytes, info.audio_bytes
+            ),
         )
 
     # ---------- buttons ----------
@@ -259,13 +261,14 @@ class Bot:
 
             try:
                 await query.edit_message_text(i18n.SENDING)
-                caption = result.title
+                caption = f"{result.title}\n📦 {human_size(result.size)}"
                 if downgraded:
                     caption += "\n" + i18n.DOWNGRADED.format(
                         max_mb=cfg.max_upload_mb, height=downgraded
                     )
                 await self._send_result(message, result, caption, audio=audio)
-                await _safe_edit(query, i18n.DONE_AUDIO if audio else i18n.DONE_VIDEO)
+                done = i18n.DONE_AUDIO if audio else i18n.DONE_VIDEO
+                await _safe_edit(query, f"{done} · {human_size(result.size)}")
             except BadRequest as exc:
                 log.warning("send failed: %s", exc)
                 await _safe_edit(query, i18n.ERROR_GENERIC.format(reason=str(exc)[:200]))

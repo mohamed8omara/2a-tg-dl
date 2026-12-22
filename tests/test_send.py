@@ -74,8 +74,8 @@ def test_send_audio(tmp_path: Path):
 
 
 def test_keyboard_callback_data_is_short():
-    options = build_options({720: 10 * 1024 * 1024}, 50 * 1024 * 1024)
-    markup = quality_keyboard("abcdef1234", options, 50 * 1024 * 1024)
+    options = build_options({720: 10 * 1024 * 1024})
+    markup = quality_keyboard("abcdef1234", options, 50 * 1024 * 1024, 4_000_000)
     datas = [button.callback_data for row in markup.inline_keyboard for button in row]
     assert all(len(data.encode()) <= 64 for data in datas)
     assert "q|abcdef1234|a" in datas
@@ -84,10 +84,11 @@ def test_keyboard_callback_data_is_short():
 
 
 def test_keyboard_marks_oversized():
-    options = build_options({1080: 80 * 1024 * 1024}, 50 * 1024 * 1024)
-    markup = quality_keyboard("t", options, 50 * 1024 * 1024)
+    options = build_options({1080: 80 * 1024 * 1024})
+    markup = quality_keyboard("t", options, 50 * 1024 * 1024, None)
     labels = [button.text for row in markup.inline_keyboard for button in row]
     assert any("⚠️" in label for label in labels)
+    assert any("الحجم غير معروف" in label for label in labels)
 
 
 class RecordingBot(StubBot):

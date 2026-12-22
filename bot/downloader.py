@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import shutil
+import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
@@ -12,7 +13,15 @@ import yt_dlp
 
 from . import i18n
 from .config import Config
-from .formats import audio_format, estimate_sizes, video_format
+from .formats import (
+    QUALITY_LADDER,
+    audio_format,
+    best_audio_stream,
+    best_stream,
+    estimate_audio_bytes,
+    estimate_sizes,
+    video_format,
+)
 
 log = logging.getLogger(__name__)
 
@@ -38,6 +47,7 @@ class MediaInfo:
     thumbnail: str | None = None
     extractor: str = ""
     estimates: dict[int, int] = field(default_factory=dict)
+    audio_bytes: int | None = None
 
 
 @dataclass
@@ -119,6 +129,13 @@ def probe(cfg: Config, url: str) -> MediaInfo:
             raise DownloadError(i18n.NOT_A_MEDIA)
         info = entries[0]
 
+    estimates = estimate_sizes(info)
+    audio_bytes = estimate_audio_bytes(info)
+    if info.get("formats") and (
+        len(estimates) < len(QUALITY_LADDER) or audio_bytes is None
+    ):
+        audio_bytes = _fill_missing_sizes(info, estimates, audio_bytes)
+
     return MediaInfo(
         url=url,
         title=(info.get("title") or "فيديو").strip(),
@@ -126,7 +143,8 @@ def probe(cfg: Config, url: str) -> MediaInfo:
         uploader=(info.get("uploader") or info.get("channel") or "").strip(),
         thumbnail=info.get("thumbnail"),
         extractor=info.get("extractor_key") or "",
-        estimates=estimate_sizes(info),
+        estimates=estimates,
+        audio_bytes=audio_bytes,
     )
 
 
@@ -201,6 +219,42 @@ def download(
         uploader=((info or {}).get("uploader") or "").strip(),
         size=media_path.stat().st_size,
     )
+
+
+def _head_size(fmt: dict | None, timeout: float = 6.0) -> int | None:
+    """Ask the CDN for the exact byte size with a HEAD request."""
+    if not fmt:
+        return None
+    url = fmt.get("url") or ""
+    if not url.startswith("http"):
+        return None
+    headers = dict(fmt.get("http_headers") or {})
+    headers.setdefault("User-Agent", "Mozilla/5.0")
+    try:
+        request = urllib.request.Request(url, method="HEAD", headers=headers)
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            length = response.headers.get("Content-Length")
+            if length and str(length).isdigit():
+                return int(length)
+    except Exception:  # noqa: BLE001 - a missing size is not an error
+        log.debug("HEAD size failed", exc_info=True)
+    return None
+
+
+def _fill_missing_sizes(
+    info: dict, estimates: dict[int, int], audio_bytes: int | None
+) -> int | None:
+    """Fill the gaps from the CDN when the site reported no sizes at all."""
+    audio_stream = best_audio_stream(info)
+    if audio_bytes is None and audio_stream is not None:
+        audio_bytes = _head_size(audio_stream)
+    for height in QUALITY_LADDER:
+        if height in estimates:
+            continue
+        size = _head_size(best_stream(info, height))
+        if size:
+            estimates[height] = size + (audio_bytes or 0)
+    return audio_bytes
 
 
 def _pick_file(out_dir: Path) -> Path | None:
