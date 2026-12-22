@@ -15,6 +15,7 @@ import urllib.request
 from dataclasses import dataclass
 
 from .config import Config
+from .platforms import Platform, detect_platform
 
 log = logging.getLogger(__name__)
 
@@ -39,6 +40,10 @@ class ApifyMedia:
 def fetch_threads_media(cfg: Config, url: str) -> ApifyMedia | None:
     """Return the first video of a Threads post, or None."""
     if not cfg.apify_token:
+        return None
+    # Hard limit: Apify is for Threads links only, nothing else, ever.
+    if detect_platform(url) is not Platform.THREADS:
+        log.info("Apify متخطّى: اللينك مش ثريدز")
         return None
 
     name = cfg.apify_actor or DEFAULT_ACTOR
