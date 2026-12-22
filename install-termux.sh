@@ -11,7 +11,7 @@
 set -euo pipefail
 
 REPO_URL="https://github.com/mohamed8omara/2a-tg-dl.git"
-TARGET="${2A_DL_DIR:-$HOME/2a-tg-dl}"
+TARGET="${A2DL_DIR:-$HOME/2a-tg-dl}"
 VENV="$TARGET/.venv"
 REQS="$TARGET/requirements-termux.txt"
 
