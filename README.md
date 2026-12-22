@@ -254,7 +254,28 @@ docker compose up -d --build
 docker compose logs -f
 ```
 
-## أوامر مفيدة
+## أوامر Termux كاملة (مرجع)
+
+كل الأوامر دي بتتكتب في Termux، وبتفترض إن المشروع في `~/2a-tg-dl`.
+
+| الأمر | بيعمل إيه |
+| --- | --- |
+| `bash ~/2a-tg-dl/run-termux.sh` | يشغّل البوت في الشباك ده (سيبه مفتوح) |
+| `bash ~/2a-tg-dl/start-background.sh` | يشغّله في الخلفية جوه tmux، يفضل شغّال بعد ما تقفل Termux |
+| `bash ~/2a-tg-dl/stop.sh` | يوقّف البوت اللي في الخلفية |
+| `bash ~/2a-tg-dl/check.sh` | حالة البوت: الإعدادات، المالك الحالي، yt-dlp و ffmpeg، وحد Apify |
+| `bash ~/2a-tg-dl/set-owner.sh` | تغيير رقم المالك (`OWNER_ID`) |
+| `bash ~/2a-tg-dl/set-token.sh` | تغيير توكن البوت من BotFather |
+| `bash ~/2a-tg-dl/set-apify.sh` | إضافة توكن Apify، أو شيله (سيبه فاضي وEnter) |
+| `bash ~/2a-tg-dl/update-ytdlp.sh` | تحديث yt-dlp لو موقع بقى مش بينزل |
+| `cd ~/2a-tg-dl && git pull && bash run-termux.sh` | تحديث البوت لآخر نسخة وتشغيله |
+| `tail -n 50 ~/2a-tg-dl/data/bot.log` | آخر ٥٠ سطر من اللوج |
+| `tmux attach -t bot` | تشوف البوت شغّال لحظة بلحظة (تخرج بـ Ctrl+B وبعدين D) |
+| `tmux ls` | قايمة جلسات tmux |
+
+أوامر البوت نفسه (بتتبعت له في تلجرام، مش في Termux): `/start` و `/help` و `/id` و `/ping`، وللمالك بس `/adduser 123456789` و `/deluser 123456789`.
+
+## أوامر مفيدة (للتطوير)
 
 ```bash
 python -m bot                  # تشغيل البوت
@@ -285,6 +306,7 @@ deploy/          systemd service + timer
 المواقع بتتغير كل شهور، وyt-dlp بيتحدّث باستمرار. حدّثه لو فيديو معيّن بقى مش بينزل:
 
 ```bash
+bash ~/2a-tg-dl/update-ytdlp.sh    # Termux
 .venv/bin/python -m pip install --upgrade yt-dlp     # لينكس
 update-ytdlp.bat                                     # ويندوز
 ```

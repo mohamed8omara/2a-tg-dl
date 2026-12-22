@@ -6,16 +6,29 @@ import argparse
 import logging
 import platform
 import sys
+from pathlib import Path
 
 from . import __version__, downloader
 from .config import Config, ConfigError, load_config
 
 
 def setup_logging(level: str) -> None:
+    handlers: list[logging.Handler] = [logging.StreamHandler()]
+    try:
+        from logging.handlers import RotatingFileHandler
+
+        Path("data").mkdir(parents=True, exist_ok=True)
+        handlers.append(
+            RotatingFileHandler("data/bot.log", maxBytes=2_000_000, backupCount=2, encoding="utf-8")
+        )
+    except OSError:
+        pass
+
     logging.basicConfig(
         level=getattr(logging, level.upper(), logging.INFO),
         format="%(asctime)s | %(levelname)-7s | %(name)s | %(message)s",
-        datefmt="%H:%M:%S",
+        datefmt="%Y-%m-%d %H:%M:%S",
+        handlers=handlers,
     )
     logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("telegram").setLevel(logging.WARNING)

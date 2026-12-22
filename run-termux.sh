@@ -31,5 +31,9 @@ if command -v termux-wake-lock >/dev/null 2>&1; then
     trap 'termux-wake-unlock 2>/dev/null || true' EXIT INT TERM
 fi
 
-printf '\nالبوت شغّال. سيب Termux مفتوح في الخلفية. Ctrl+C للإيقاف.\n\n'
+mkdir -p "$DIR/data"
+printf '%s\n' "$$" > "$DIR/data/bot.pid"
+
+printf '\nالبوت شغّال. سيب Termux مفتوح في الخلفية. Ctrl+C للإيقاف.\n'
+printf 'عشان يفضل شغّال بعد ما تقفل Termux: bash %s/start-background.sh\n\n' "$DIR"
 exec "$PY" -m bot
