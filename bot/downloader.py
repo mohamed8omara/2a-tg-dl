@@ -97,6 +97,7 @@ class MediaInfo:
     audio_tracks: list[AudioTrack] = field(default_factory=list)
     single_format: bool = False
     resolved_url: str | None = None
+    extra_videos: int = 0
 
 
 @dataclass
@@ -289,20 +290,21 @@ def probe(cfg: Config, url: str) -> MediaInfo:
 
 def _apify_fallback(cfg: Config, url: str) -> MediaInfo | None:
     """Rescue a Threads post through Apify when the free path failed."""
-    link = apify.fetch_threads_video(cfg, url)
-    if not link:
+    media = apify.fetch_threads_media(cfg, url)
+    if media is None:
         return None
     post_id = threads_post_id(url) or ""
-    size = _head_size({"url": link})
+    size = _head_size({"url": media.video_url})
     estimates = {QUALITY_LADDER[0]: size} if size else {}
-    log.info("ثريدز اتحل عن طريق Apify (%s)", size)
+    log.info("ثريدز اتحل عن طريق Apify (%s بايت)", size)
     return MediaInfo(
         url=url,
-        title=f"ثريدز {post_id}".strip(),
+        title=(media.title or f"ثريدز {post_id}").strip(),
         extractor="Apify",
         estimates=estimates,
         single_format=True,
-        resolved_url=link,
+        resolved_url=media.video_url,
+        extra_videos=max(0, media.video_count - 1),
     )
 
 

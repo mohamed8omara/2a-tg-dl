@@ -1,7 +1,9 @@
 """Optional Threads fallback through an Apify actor.
 
-Only used when the free embed trick fails and APIFY_TOKEN is set. Apify bills
-per result plus proxy traffic, so this stays a rescue path, not the default.
+Only used when the free embed trick fails and APIFY_TOKEN is set. The default
+actor is easyapi/threads-post-media-downloader because it returns direct CDN
+links and needs no residential proxy, which keeps a rescue cheap. Another actor
+can be selected with APIFY_ACTOR in config.env.
 """
 
 from __future__ import annotations
@@ -10,39 +12,104 @@ import json
 import logging
 import urllib.error
 import urllib.request
+from dataclasses import dataclass
 
 from .config import Config
 
 log = logging.getLogger(__name__)
 
-ACTOR = "epctex~threads-video-downloader"
-ENDPOINT = f"https://api.apify.com/v2/acts/{ACTOR}/run-sync-get-dataset-items"
+DEFAULT_ACTOR = "easyapi/threads-post-media-downloader"
+ENDPOINT = "https://api.apify.com/v2/acts/{actor}/run-sync-get-dataset-items"
 TIMEOUT = 240
+VIDEO_EXTENSIONS = {"mp4", "mov", "m4v", "webm"}
 
 
-def fetch_threads_video(cfg: Config, url: str) -> str | None:
-    """Return a direct file URL for a Threads post, or None."""
+@dataclass
+class ApifyMedia:
+    video_url: str
+    video_count: int = 1
+    image_count: int = 0
+    title: str = ""
+
+
+def fetch_threads_media(cfg: Config, url: str) -> ApifyMedia | None:
+    """Return the first video of a Threads post, or None."""
     if not cfg.apify_token:
         return None
 
-    endpoint = f"{ENDPOINT}?token={cfg.apify_token}"
+    actor = (cfg.apify_actor or DEFAULT_ACTOR).replace("/", "~")
+    endpoint = ENDPOINT.format(actor=actor) + f"?token={cfg.apify_token}"
+
+    # Actors disagree on the input shape, so try the known ones in order.
     payloads = [
+        {"links": [url]},
+        {"startUrls": [url]},
         {"startUrls": [url], "proxy": {"useApifyProxy": True, "apifyProxyGroups": ["RESIDENTIAL"]}},
-        {
-            "startUrls": [{"url": url}],
-            "proxy": {"useApifyProxy": True, "apifyProxyGroups": ["RESIDENTIAL"]},
-        },
+        {"startUrls": [{"url": url}]},
     ]
     for payload in payloads:
         items = _post(endpoint, payload)
         if not items:
             continue
         for item in items:
-            link = item.get("downloadUrl") or item.get("videoUrl") or item.get("url")
-            if link:
-                log.info("Apify رجّع لينك لثريدز: %s", link[:80])
-                return link
+            media = _media_from_item(item)
+            if media is not None:
+                log.info(
+                    "Apify رجّع فيديو لثريدز (فيديوهات: %d، صور: %d)",
+                    media.video_count,
+                    media.image_count,
+                )
+                return media
     return None
+
+
+def _media_from_item(item: dict) -> ApifyMedia | None:
+    result = item.get("result") if isinstance(item.get("result"), dict) else {}
+    title = str(result.get("title") or item.get("title") or "").strip()
+
+    medias = result.get("medias") or item.get("medias") or []
+    if isinstance(medias, list) and medias:
+        videos = [m for m in medias if _is_video(m)]
+        if videos:
+            return ApifyMedia(
+                video_url=videos[0]["url"],
+                video_count=len(videos),
+                image_count=len(medias) - len(videos),
+                title=title,
+            )
+
+    urls = item.get("downloadUrls") or result.get("downloadUrls") or []
+    if isinstance(urls, list) and urls:
+        return ApifyMedia(video_url=urls[0], video_count=len(urls), title=title)
+
+    for key in ("downloadUrl", "videoUrl"):
+        link = item.get(key) or result.get(key)
+        if isinstance(link, str) and link.startswith("http"):
+            return ApifyMedia(video_url=link, title=title)
+
+    # A plain "url" field is usually the post link, so only take it when it
+    # points at a media file.
+    for key in ("url",):
+        link = item.get(key) or result.get(key)
+        if isinstance(link, str) and _looks_like_video(link):
+            return ApifyMedia(video_url=link, title=title)
+    return None
+
+
+def _looks_like_video(link: str) -> bool:
+    path = link.split("?")[0].lower()
+    return any(path.endswith("." + ext) for ext in VIDEO_EXTENSIONS)
+
+
+def _is_video(media: dict) -> bool:
+    if not isinstance(media, dict):
+        return False
+    kind = str(media.get("type") or "").lower()
+    extension = str(media.get("extension") or "").lower()
+    link = str(media.get("url") or "")
+    if kind == "video" or extension in VIDEO_EXTENSIONS:
+        return bool(link)
+    return link.split("?")[0].lower().endswith(tuple("." + ext for ext in VIDEO_EXTENSIONS))
 
 
 def _post(endpoint: str, payload: dict) -> list[dict] | None:

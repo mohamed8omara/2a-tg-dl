@@ -403,6 +403,10 @@ class Bot:
             try:
                 await query.edit_message_text(i18n.SENDING)
                 caption = f"{result.title}\n📦 {human_size(result.size)}"
+                if pending.info.extra_videos:
+                    caption += "\n" + i18n.MORE_VIDEOS.format(
+                        count=pending.info.extra_videos
+                    )
                 if downgraded:
                     caption += "\n" + i18n.DOWNGRADED.format(
                         max_mb=cfg.max_upload_mb, height=downgraded
