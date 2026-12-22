@@ -1,0 +1,9 @@
+[Unit]
+Description=Update yt-dlp for 2A DL Bot
+
+[Service]
+Type=oneshot
+User=2adl
+WorkingDirectory=/opt/2a-tg-dl
+ExecStart=/opt/2a-tg-dl/.venv/bin/python -m pip install --upgrade yt-dlp
+ExecStartPost=/bin/systemctl restart 2a-tg-dl.service

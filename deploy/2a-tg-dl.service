@@ -1,0 +1,21 @@
+[Unit]
+Description=2A DL Bot - Telegram video downloader
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=2adl
+WorkingDirectory=/opt/2a-tg-dl
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/2a-tg-dl/.venv/bin/python -m bot
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectHome=read-only
+ReadWritePaths=/opt/2a-tg-dl/downloads
+
+[Install]
+WantedBy=multi-user.target

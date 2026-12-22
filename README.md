@@ -1,0 +1,176 @@
+# 2A DL Bot
+
+بوت تلجرام بتبعتله لينك فيديو، يرجّعلك الفيديو نفسه أو الصوت MP3.
+مبني على [python-telegram-bot](https://github.com/python-telegram-bot/python-telegram-bot) و[yt-dlp](https://github.com/yt-dlp/yt-dlp).
+
+```
+لينك ← أزرار الجودة ← تنزيل ← الملف على تلجرام
+```
+
+## المميزات
+
+- يوتيوب، تيك توك، انستجرام، فيسبوك.
+- اختيار الجودة: 1080p / 720p / 480p / 360p، أو صوت MP3.
+- لو الملف أكبر من حد تلجرام، البوت بينزل جودة أقل لوحده ويقولك نزل إيه.
+- شريط تقدم بيتحدّث أثناء التنزيل، وزرار إلغاء.
+- عربي بالكامل، وبيشتغل على ويندوز ولينكس ودوكر.
+- التوكن مش في الكود: بيتقرأ من `config.env` أو متغير بيئة.
+
+## المواقع المدعومة
+
+| الموقع | الحالة | ملاحظة |
+| --- | --- | --- |
+| يوتيوب | مدعوم | من IP سيرفر بيطلب كوكيز (bot check) |
+| تيك توك | مدعوم | نفس الحكاية، بيفضّل كوكيز من سيرفر |
+| انستجرام | مدعوم | اشتغل من غير كوكيز في الاختبار |
+| فيسبوك | مدعوم | اشتغل من غير كوكيز في الاختبار |
+| ثريدز | **مش مدعوم** | مفيش extractor لثريدز في yt-dlp (ولا في cobalt)، والبوت بيرد برسالة واضحة |
+
+الحالة دي متأكدة منها بالاختبار الفعلي يوم ٢٢ ديسمبر ٢٠٢٦.
+
+## حدود تلجرام (متأكد منها من توثيق Bot API نسخة 10.5)
+
+| الطريقة | الحد |
+| --- | --- |
+| البوت يرفع ملف (multipart) | **50 ميجا** |
+| البوت يبعت رابط والتلجرام ينزّل بنفسه | **20 ميجا** |
+| local Bot API server | 2000 ميجا |
+| البوت ينزّل ملف من تلجرام (`getFile`) | 20 ميجا |
+
+البوت بيستخدم الرفع المباشر (٥٠ ميجا). لو شغّلت `local Bot API server` حط `MAX_UPLOAD_MB=2000` و`TELEGRAM_API_BASE` في الإعدادات.
+
+## التشغيل على ويندوز (أسهل طريقة)
+
+١. نزّل Python 3.10 أو أحدث من [python.org](https://www.python.org/downloads/) وسطّبه، وعلّم على **Add python.exe to PATH** في أول شاشة.
+
+٢. اعمل بوت في تلجرام: افتح [@BotFather](https://t.me/BotFather)، ابعت `/newbot`، اختار اسم ويوزرنيم، وهو هيديك توكن شكله `123456789:AA...`.
+
+٣. دبل كليك على `run.bat`.
+   - أول مرة هيعمل بيئة بايثون وينزّل المكتبات (دقيقة تقريبًا).
+   - هيفتحلك `config.env`: حط التوكن بعد `BOT_TOKEN=` واحفظ.
+   - شغّل `run.bat` تاني، ولو كل حاجة تمام هتلاقي مكتوب `البوت شغّال: @yourbot`.
+
+سيب نافذة الأوامر مفتوحة وهو شغّال. `Ctrl+C` بيوقفه.
+
+## الإعدادات (`config.env`)
+
+| المفتاح | الافتراضي | المعنى |
+| --- | --- | --- |
+| `BOT_TOKEN` | - | توكن البوت من BotFather (إجباري) |
+| `MAX_UPLOAD_MB` | 50 | أقصى حجم للفيديو الواحد |
+| `MAX_DURATION_MIN` | 120 | أقصى مدة بالدقايق |
+| `MAX_CONCURRENT_DOWNLOADS` | 2 | كام تنزيل في نفس الوقت |
+| `MAX_LINKS_PER_MESSAGE` | 3 | كام لينك في الرسالة الواحدة |
+| `ALLOWED_USER_IDS` | فاضي | لو حطيت أرقام، البوت يشتغل معاهم بس (`/id` بيجيب رقمك) |
+| `COOKIES_FILE` | فاضي | ملف كوكيز لو موقع طلب تسجيل دخول |
+| `DOWNLOAD_DIR` | downloads | مكان الملفات المؤقتة |
+| `TELEGRAM_API_BASE` | فاضي | عنوان local Bot API server |
+| `FFMPEG_PATH` | فاضي | لو عايز تحدد ffmpeg بنفسك |
+
+## الكوكيز (لما يوتيوب أو تيك توك يرفضوا)
+
+من IP سيرفر (استضافة سحابية) يوتيوب بيرد بـ`Sign in to confirm you're not a bot`. الحل:
+
+١. سطّب إضافة المتصفح **Get cookies.txt LOCALLY**.
+٢. افتح يوتيوب وانت مسجل دخول، صدّر الكوكيز لملف `cookies.txt` في فولدر البوت.
+٣. في `config.env`: `COOKIES_FILE=cookies.txt`.
+
+الملف ده زي كلمة السر، متبعتهوش لحد، وهو مستثنى من git.
+
+## تشغيل ٢٤ ساعة
+
+الأسعار والتفاصيل دي متأكدة منها يوم ٢٢ ديسمبر ٢٠٢٦ من صفحات الخدمات نفسها.
+
+| الخيار | التكلفة | كارت؟ | ملاحظة |
+| --- | --- | --- | --- |
+| جهازك في البيت | مجاني | لا | أفضل IP ليوتيوب (من غير كوكيز)، بس الجهاز لازم يفضل شغال |
+| موبايل أندرويد قديم + Termux | مجاني | لا | IP البيت برضه، وبيوفر كهرباء أقل |
+| Oracle Cloud Always Free | مجاني دائم (+300 دولار لأول 30 يوم) | أيوه للتحقق | ARM Ampere لحد 12 جيجا رام، لكن IP داتا سنتر فمحتاج كوكيز ليوتيوب |
+| Fly.io Free plan | أول 5 دولار استخدام شهريًا مغطاة | أيوه | أرخص ماكينة 2.19 دولار/شهر (256 ميجا رام) و3.69 دولار (512 ميجا)، يعني داخل الحد المجاني |
+
+### خطوات على سيرفر لينكس (Oracle أو أي VPS)
+
+```bash
+sudo apt update && sudo apt install -y python3 python3-venv ffmpeg git
+sudo git clone https://github.com/mohamed8omara/2a-tg-dl.git /opt/2a-tg-dl
+sudo useradd -r -s /usr/sbin/nologin -d /opt/2a-tg-dl 2adl
+sudo chown -R 2adl:2adl /opt/2a-tg-dl
+sudo -u 2adl python3 -m venv /opt/2a-tg-dl/.venv
+sudo -u 2adl /opt/2a-tg-dl/.venv/bin/pip install -r /opt/2a-tg-dl/requirements.txt
+sudo -u 2adl cp /opt/2a-tg-dl/config.example.env /opt/2a-tg-dl/config.env
+sudo nano /opt/2a-tg-dl/config.env          # حط التوكن
+sudo cp /opt/2a-tg-dl/deploy/2a-tg-dl.service /etc/systemd/system/
+sudo systemctl enable --now 2a-tg-dl
+journalctl -u 2a-tg-dl -f                    # تتابع اللوج
+```
+
+والتحديث اليومي لـyt-dlp (السكربتات في `deploy/`):
+
+```bash
+sudo cp /opt/2a-tg-dl/deploy/2a-tg-dl-update.service /etc/systemd/system/
+sudo cp /opt/2a-tg-dl/deploy/2a-tg-dl-update.timer /etc/systemd/system/
+sudo systemctl enable --now 2a-tg-dl-update.timer
+```
+
+### دوكر
+
+```bash
+cp config.example.env config.env   # وحط التوكن
+docker compose up -d --build
+docker compose logs -f
+```
+
+## أوامر مفيدة
+
+```bash
+python -m bot                  # تشغيل البوت
+python -m bot --check          # فحص الإعدادات و yt-dlp و ffmpeg من غير تشغيل
+python -m bot --check --test-url "https://www.instagram.com/reel/xxxx/"   # تجربة لينك
+python -m pytest -q            # الاختبارات
+```
+
+## بنية المشروع
+
+```
+bot/
+  __main__.py    نقطة التشغيل و --check
+  main.py        ربط الهاندلرز والأوامر
+  handlers.py    استقبال اللينك، الأزرار، التنزيل، الإرسال
+  downloader.py  غلاف yt-dlp + ترجمة الأخطاء للعربي
+  platforms.py   التعرف على المواقع وتنظيف اللينك
+  formats.py     سلّم الجودات وتقدير الأحجام
+  keyboards.py   أزرار تلجرام
+  config.py      قراءة config.env
+  i18n.py        كل النصوص العربية
+tests/           اختبارات pytest
+deploy/          systemd service + timer
+```
+
+## تحديث yt-dlp
+
+المواقع بتتغير كل شهور، وyt-dlp بيتحدّث باستمرار. حدّثه لو فيديو معيّن بقى مش بينزل:
+
+```bash
+.venv/bin/python -m pip install --upgrade yt-dlp     # لينكس
+update-ytdlp.bat                                     # ويندوز
+```
+
+## ملاحظات
+
+- البوت للاستخدام الشخصي وأرشفة المحتوى اللي ليك حق فيه. احترم حقوق النشر وشروط المواقع.
+- التنزيل من مواقع فيها محتوى خاص أو مدفوع محتاج كوكيز حسابك، ومسؤوليتك.
+- حالة الأزرار (اللينكات اللي مستنية اختيار) في الذاكرة، فلو أعدت تشغيل البوت ابعت اللينك تاني.
+
+## English quick start
+
+Telegram bot that downloads videos from YouTube, TikTok, Instagram and Facebook, and sends the file back (or MP3 audio). Threads is not supported: yt-dlp has no extractor for it.
+
+```bash
+python -m venv .venv && .venv/bin/pip install -r requirements.txt
+cp config.example.env config.env    # add BOT_TOKEN
+.venv/bin/python -m bot
+```
+
+On Windows just double click `run.bat`. Telegram upload limit is 50 MB per file through the normal Bot API, so the bot steps down the quality until the file fits. Datacenter IPs get a YouTube bot check, so a `cookies.txt` (or running it at home) is usually needed.
+
+MIT licensed.

@@ -1,0 +1,23 @@
+# secrets and local config
+config.env
+.env
+*.session
+cookies.txt
+cookies.json
+
+# python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# downloads
+downloads/
+*.part
+*.ytdl
+
+# os
+.DS_Store
+Thumbs.db

@@ -1,0 +1,15 @@
+services:
+  bot:
+    build: .
+    container_name: 2a-tg-dl
+    restart: unless-stopped
+    env_file:
+      - config.env
+    environment:
+      DOWNLOAD_DIR: /app/downloads
+    volumes:
+      - ./downloads:/app/downloads
+      # uncomment if you use a cookies file
+      # - ./cookies.txt:/app/cookies.txt:ro
+    # the bot only talks outward (Telegram polling), no ports needed
+    stop_grace_period: 20s

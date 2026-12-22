@@ -1,0 +1,441 @@
+"""Telegram handlers: link in, file out."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import shutil
+import time
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from telegram import Message, Update
+from telegram.constants import ChatAction, ParseMode
+from telegram.error import BadRequest, TelegramError
+from telegram.ext import ContextTypes
+
+from . import downloader, i18n
+from .config import Config
+from .formats import QUALITY_LADDER, build_options, human_size, next_lower
+from .keyboards import cancel_keyboard, quality_keyboard
+from .platforms import (
+    Platform,
+    detect_platform,
+    extract_urls,
+    platform_label,
+)
+
+log = logging.getLogger(__name__)
+
+VIDEO_EXTS = {".mp4", ".mov", ".m4v", ".webm", ".mkv"}
+
+
+@dataclass
+class Pending:
+    token: str
+    url: str
+    info: downloader.MediaInfo
+    user_id: int
+    created_at: float = field(default_factory=time.time)
+
+
+class PendingStore:
+    """Remembers which link belongs to which button, with a short lifetime."""
+
+    def __init__(self, ttl_seconds: int = 7200, max_items: int = 300):
+        self.ttl = ttl_seconds
+        self.max_items = max_items
+        self._items: dict[str, Pending] = {}
+
+    def put(self, url: str, info: downloader.MediaInfo, user_id: int) -> Pending:
+        self._sweep()
+        token = uuid.uuid4().hex[:10]
+        pending = Pending(token=token, url=url, info=info, user_id=user_id)
+        self._items[token] = pending
+        while len(self._items) > self.max_items:
+            self._items.pop(next(iter(self._items)))
+        return pending
+
+    def get(self, token: str) -> Pending | None:
+        pending = self._items.get(token)
+        if pending and time.time() - pending.created_at > self.ttl:
+            self._items.pop(token, None)
+            return None
+        return pending
+
+    def drop(self, token: str) -> None:
+        self._items.pop(token, None)
+
+    def _sweep(self) -> None:
+        now = time.time()
+        for token in [k for k, v in self._items.items() if now - v.created_at > self.ttl]:
+            self._items.pop(token, None)
+
+
+class Bot:
+    def __init__(self, cfg: Config):
+        self.cfg = cfg
+        self.pending = PendingStore()
+        self.semaphore = asyncio.Semaphore(cfg.max_concurrent_downloads)
+        self.busy_users: set[int] = set()
+        self.cancel_flags: dict[str, bool] = {}
+
+    # ---------- commands ----------
+
+    async def start(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        user = update.effective_user
+        name = (user.first_name if user else "") or "يا صاحبي"
+        await update.effective_message.reply_text(i18n.START.format(name=name))
+
+    async def help(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        await update.effective_message.reply_text(
+            i18n.HELP.format(
+                max_mb=self.cfg.max_upload_mb, max_min=self.cfg.max_duration_min
+            )
+        )
+
+    async def whoami(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        user = update.effective_user
+        chat = update.effective_chat
+        await update.effective_message.reply_text(
+            f"user id: {user.id}\nchat id: {chat.id}"
+        )
+
+    async def ping(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        await update.effective_message.reply_text("شغّال ✅")
+
+    # ---------- incoming link ----------
+
+    async def on_message(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        message = update.effective_message
+        user = update.effective_user
+        if message is None or user is None:
+            return
+        if not self.cfg.is_allowed(user.id):
+            await message.reply_text(i18n.NOT_ALLOWED)
+            return
+
+        urls = extract_urls(message.text or "", limit=10)
+        if not urls:
+            await message.reply_text(i18n.NO_LINK)
+            return
+        if len(urls) > self.cfg.max_links_per_message:
+            await message.reply_text(
+                i18n.TOO_MANY_LINKS.format(max=self.cfg.max_links_per_message)
+            )
+            urls = urls[: self.cfg.max_links_per_message]
+
+        for url in urls:
+            context.application.create_task(self._offer(update, context, url))
+
+    async def _offer(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE, url: str
+    ) -> None:
+        message = update.effective_message
+        user = update.effective_user
+        platform = detect_platform(url)
+
+        if platform is Platform.THREADS:
+            await message.reply_text(i18n.THREADS_UNSUPPORTED)
+            return
+        if platform is Platform.OTHER:
+            await message.reply_text(i18n.OTHER_SITE)
+            return
+
+        status = await message.reply_text(i18n.CHECKING)
+        try:
+            info = await asyncio.to_thread(downloader.probe, self.cfg, url)
+        except downloader.DownloadError as exc:
+            await status.edit_text(exc.message)
+            return
+        except Exception:  # noqa: BLE001
+            log.exception("probe failed")
+            await status.edit_text(i18n.ERROR_GENERIC.format(reason="خطأ غير متوقع"))
+            return
+
+        if info.duration and info.duration > self.cfg.max_duration_min * 60:
+            await status.edit_text(
+                i18n.TOO_LONG.format(
+                    minutes=info.duration // 60, max_min=self.cfg.max_duration_min
+                )
+            )
+            return
+
+        pending = self.pending.put(url, info, user.id)
+        options = build_options(info.estimates, self.cfg.max_upload_bytes)
+        caption = i18n.READY.format(
+            title=_escape(info.title), duration=i18n.duration_line(info.duration)
+        )
+        if info.uploader:
+            caption += f"\n<i>{_escape(info.uploader)}</i> · {platform_label(platform)}"
+
+        await status.edit_text(
+            caption,
+            parse_mode=ParseMode.HTML,
+            reply_markup=quality_keyboard(pending.token, options, self.cfg.max_upload_bytes),
+        )
+
+    # ---------- buttons ----------
+
+    async def on_callback(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        query = update.callback_query
+        user = update.effective_user
+        if query is None or user is None:
+            return
+        await query.answer()
+
+        try:
+            action, token, *rest = (query.data or "").split("|")
+        except ValueError:
+            return
+
+        if not self.cfg.is_allowed(user.id):
+            await query.edit_message_text(i18n.NOT_ALLOWED)
+            return
+
+        if action == "c":
+            self.cancel_flags[token] = True
+            self.pending.drop(token)
+            await query.edit_message_text(i18n.CANCELED)
+            return
+
+        pending = self.pending.get(token)
+        if pending is None:
+            await query.edit_message_text(
+                "الأزرار دي قديمة. ابعت اللينك تاني وأنا أجهزه."
+            )
+            return
+        if pending.user_id != user.id:
+            await query.edit_message_text("الأزرار دي مش بتاعتك.")
+            return
+
+        self.pending.drop(token)
+        choice = rest[0] if rest else ""
+        context.application.create_task(
+            self._run_job(query, user.id, pending, choice)
+        )
+
+    # ---------- the job ----------
+
+    async def _run_job(self, query, user_id: int, pending: Pending, choice: str) -> None:
+        cfg = self.cfg
+        message: Message = query.message
+        audio = choice == "a"
+        height = None if audio else int(choice)
+
+        if user_id in self.busy_users:
+            await query.edit_message_text(i18n.QUEUE_BUSY)
+            return
+        self.busy_users.add(user_id)
+        job_dir = Path(cfg.download_dir) / pending.token
+
+        try:
+            async with self.semaphore:
+                await query.edit_message_text(
+                    i18n.DOWNLOADING.format(
+                        title=_escape(pending.info.title), percent=0, speed=""
+                    ),
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=cancel_keyboard(pending.token),
+                )
+                await self._chat_action(message, ChatAction.UPLOAD_VIDEO)
+
+                result, downgraded = await self._download_with_ladder(
+                    pending, job_dir, message, audio=audio, height=height
+                )
+        except downloader.DownloadError as exc:
+            await _safe_edit(query, exc.message)
+            return
+        except Exception:  # noqa: BLE001
+            log.exception("download job failed")
+            await _safe_edit(query, i18n.ERROR_GENERIC.format(reason="خطأ غير متوقع"))
+            return
+        finally:
+            self.busy_users.discard(user_id)
+            self.cancel_flags.pop(pending.token, None)
+            shutil.rmtree(job_dir, ignore_errors=True)
+
+        try:
+            await query.edit_message_text(i18n.SENDING)
+            caption = result.title
+            if downgraded:
+                caption += "\n" + i18n.DOWNGRADED.format(
+                    max_mb=cfg.max_upload_mb, height=downgraded
+                )
+            await self._send_result(message, result, caption, audio=audio)
+            await _safe_edit(query, i18n.DONE_AUDIO if audio else i18n.DONE_VIDEO)
+        except BadRequest as exc:
+            log.warning("send failed: %s", exc)
+            await _safe_edit(query, i18n.ERROR_GENERIC.format(reason=str(exc)[:200]))
+        except TelegramError as exc:
+            log.warning("telegram error: %s", exc)
+            await _safe_edit(query, i18n.ERROR_GENERIC.format(reason=str(exc)[:200]))
+
+    async def _download_with_ladder(
+        self,
+        pending: Pending,
+        job_dir: Path,
+        message: Message,
+        *,
+        audio: bool,
+        height: int | None,
+    ) -> tuple[downloader.DownloadedFile, int | None]:
+        """Download at the chosen quality, stepping down until it fits Telegram."""
+        cfg = self.cfg
+        max_bytes = cfg.max_upload_bytes
+
+        if audio:
+            result = await self._download_once(
+                pending, job_dir, message, audio=True, height=None
+            )
+            if result.size > max_bytes:
+                raise downloader.DownloadError(
+                    i18n.TOO_BIG_AUDIO.format(
+                        size=human_size(result.size), max_mb=cfg.max_upload_mb
+                    )
+                )
+            return result, None
+
+        ladder: list[int] = []
+        current: int | None = height or QUALITY_LADDER[0]
+        while current:
+            ladder.append(current)
+            current = next_lower(current)
+        if not ladder:
+            ladder = list(QUALITY_LADDER)
+
+        last: downloader.DownloadedFile | None = None
+        for index, attempt_height in enumerate(ladder):
+            result = await self._download_once(
+                pending, job_dir, message, audio=False, height=attempt_height
+            )
+            last = result
+            if result.size <= max_bytes:
+                return result, None if index == 0 else attempt_height
+            shutil.rmtree(job_dir, ignore_errors=True)
+            job_dir.mkdir(parents=True, exist_ok=True)
+            log.info(
+                "file too big (%s), stepping down from %sp", result.size, attempt_height
+            )
+
+        raise downloader.DownloadError(
+            i18n.TOO_BIG.format(
+                size=human_size(last.size if last else 0), max_mb=cfg.max_upload_mb
+            )
+        )
+
+    async def _download_once(
+        self,
+        pending: Pending,
+        job_dir: Path,
+        message: Message,
+        *,
+        audio: bool,
+        height: int | None,
+    ) -> downloader.DownloadedFile:
+        token = pending.token
+        loop = asyncio.get_running_loop()
+        state = {"last_edit": 0.0, "last_percent": -1}
+
+        def on_progress(downloaded: int, total: int | None, speed: float | None) -> None:
+            now = time.time()
+            percent = int(downloaded * 100 / total) if total else 0
+            if now - state["last_edit"] < 3 and percent - state["last_percent"] < 10:
+                return
+            state["last_edit"] = now
+            state["last_percent"] = percent
+            text = i18n.DOWNLOADING.format(
+                title=_escape(pending.info.title),
+                percent=percent,
+                speed=_progress_tail(downloaded, total, speed),
+            )
+            asyncio.run_coroutine_threadsafe(_safe_edit_message(message, text), loop)
+
+        return await asyncio.to_thread(
+            downloader.download,
+            self.cfg,
+            pending.url,
+            job_dir,
+            height=height,
+            audio=audio,
+            on_progress=on_progress,
+            should_cancel=lambda: self.cancel_flags.get(token, False),
+        )
+
+    async def _send_result(
+        self, message: Message, result: downloader.DownloadedFile, caption: str, *, audio: bool
+    ) -> None:
+        chat_id = message.chat_id
+        bot = message.get_bot()
+        with open(result.path, "rb") as handle:
+            if audio:
+                await bot.send_audio(
+                    chat_id=chat_id,
+                    audio=handle,
+                    title=result.title[:64],
+                    performer=(result.uploader or "")[:64] or None,
+                    duration=int(result.duration) if result.duration else None,
+                    caption=caption[:1024],
+                )
+                return
+
+            if result.path.suffix.lower() in VIDEO_EXTS:
+                try:
+                    await bot.send_video(
+                        chat_id=chat_id,
+                        video=handle,
+                        caption=caption[:1024],
+                        supports_streaming=True,
+                        duration=int(result.duration) if result.duration else None,
+                        filename=result.path.name,
+                    )
+                    return
+                except BadRequest as exc:
+                    log.warning("send_video rejected (%s), sending as document", exc)
+                    handle.seek(0)
+
+            await bot.send_document(
+                chat_id=chat_id,
+                document=handle,
+                caption=caption[:1024],
+                filename=result.path.name,
+            )
+
+    async def _chat_action(self, message: Message, action: str) -> None:
+        try:
+            await message.get_bot().send_chat_action(chat_id=message.chat_id, action=action)
+        except TelegramError:
+            pass
+
+
+def _escape(text: str) -> str:
+    return (
+        (text or "")
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+    )
+
+
+def _progress_tail(downloaded: int, total: int | None, speed: float | None) -> str:
+    parts: list[str] = []
+    if speed:
+        parts.append(f"{human_size(speed)}/ث")
+    if total:
+        parts.append(f"{human_size(downloaded)} / {human_size(total)}")
+    return (" · " + " · ".join(parts)) if parts else ""
+
+
+async def _safe_edit(query, text: str) -> None:
+    try:
+        await query.edit_message_text(text)
+    except TelegramError:
+        pass
+
+
+async def _safe_edit_message(message: Message, text: str) -> None:
+    try:
+        await message.edit_text(text, parse_mode=ParseMode.HTML)
+    except TelegramError:
+        pass

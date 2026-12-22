@@ -1,0 +1,242 @@
+"""yt-dlp wrapper: probe a link, download it, map errors to Arabic messages."""
+
+from __future__ import annotations
+
+import logging
+import shutil
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable
+
+import yt_dlp
+
+from . import i18n
+from .config import Config
+from .formats import audio_format, estimate_sizes, video_format
+
+log = logging.getLogger(__name__)
+
+ProgressCallback = Callable[[int, int | None, float | None], None]
+CancelCheck = Callable[[], bool]
+
+
+class DownloadError(Exception):
+    """A download problem already translated into something the user can read."""
+
+    def __init__(self, message: str, *, cookies: bool = False):
+        super().__init__(message)
+        self.message = message
+        self.cookies = cookies
+
+
+@dataclass
+class MediaInfo:
+    url: str
+    title: str
+    duration: int | None = None
+    uploader: str = ""
+    thumbnail: str | None = None
+    extractor: str = ""
+    estimates: dict[int, int] = field(default_factory=dict)
+
+
+@dataclass
+class DownloadedFile:
+    path: Path
+    title: str
+    duration: int | None = None
+    uploader: str = ""
+    size: int = 0
+
+    @property
+    def is_audio(self) -> bool:
+        return self.path.suffix.lower() in {".mp3", ".m4a", ".opus", ".ogg", ".wav"}
+
+
+def resolve_ffmpeg(cfg: Config) -> str | None:
+    """Find ffmpeg: explicit config, then PATH, then the bundled imageio build."""
+    if cfg.ffmpeg_path:
+        candidate = Path(cfg.ffmpeg_path).expanduser()
+        if candidate.is_file():
+            return str(candidate)
+        log.warning("FFMPEG_PATH مش موجود: %s", cfg.ffmpeg_path)
+    found = shutil.which("ffmpeg")
+    if found:
+        return found
+    try:
+        import imageio_ffmpeg
+
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:  # pragma: no cover - optional dependency
+        log.warning("مفيش ffmpeg متاح، هينزل فيديو مدمج بس")
+        return None
+
+
+def _base_opts(cfg: Config, out_dir: Path, ffmpeg: str | None) -> dict:
+    opts: dict = {
+        "quiet": True,
+        "no_warnings": True,
+        "noprogress": True,
+        "noplaylist": True,
+        "paths": {"home": str(out_dir)},
+        "outtmpl": {"default": "%(title).120B [%(id)s].%(ext)s"},
+        "windowsfilenames": True,
+        "restrictfilenames": False,
+        "retries": 5,
+        "fragment_retries": 5,
+        "socket_timeout": 30,
+        "concurrent_fragment_downloads": 4,
+        "overwrites": True,
+        "nopart": False,
+        "cachedir": False,
+        "trim_file_name": 160,
+    }
+    if ffmpeg:
+        opts["ffmpeg_location"] = ffmpeg
+    if cfg.cookies_file:
+        opts["cookiefile"] = str(cfg.cookies_file)
+    return opts
+
+
+def probe(cfg: Config, url: str) -> MediaInfo:
+    """Fetch metadata without downloading, so we can show title and sizes."""
+    ffmpeg = resolve_ffmpeg(cfg)
+    opts = _base_opts(cfg, Path("."), ffmpeg)
+    opts["skip_download"] = True
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(url, download=False)
+    except yt_dlp.utils.DownloadError as exc:
+        raise _translate(exc) from exc
+    except Exception as exc:  # noqa: BLE001 - yt-dlp raises plenty of types
+        raise DownloadError(i18n.ERROR_GENERIC.format(reason=str(exc)[:300])) from exc
+
+    if not info:
+        raise DownloadError(i18n.NOT_A_MEDIA)
+    if info.get("_type") == "playlist":
+        entries = [entry for entry in (info.get("entries") or []) if entry]
+        if not entries:
+            raise DownloadError(i18n.NOT_A_MEDIA)
+        info = entries[0]
+
+    return MediaInfo(
+        url=url,
+        title=(info.get("title") or "فيديو").strip(),
+        duration=info.get("duration"),
+        uploader=(info.get("uploader") or info.get("channel") or "").strip(),
+        thumbnail=info.get("thumbnail"),
+        extractor=info.get("extractor_key") or "",
+        estimates=estimate_sizes(info),
+    )
+
+
+def download(
+    cfg: Config,
+    url: str,
+    out_dir: Path,
+    *,
+    height: int | None = None,
+    audio: bool = False,
+    on_progress: ProgressCallback | None = None,
+    should_cancel: CancelCheck | None = None,
+) -> DownloadedFile:
+    """Download one media file into out_dir and return what landed on disk."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    ffmpeg = resolve_ffmpeg(cfg)
+    opts = _base_opts(cfg, out_dir, ffmpeg)
+
+    if audio:
+        if not ffmpeg:
+            raise DownloadError("تحويل الصوت محتاج ffmpeg، ومش موجود على الجهاز.")
+        opts["format"] = audio_format()
+        opts["postprocessors"] = [
+            {
+                "key": "FFmpegExtractAudio",
+                "preferredcodec": "mp3",
+                "preferredquality": "192",
+            },
+            {"key": "FFmpegMetadata"},
+        ]
+    else:
+        opts["format"] = video_format(height or 1080, need_ffmpeg=bool(ffmpeg))
+        if ffmpeg:
+            opts["merge_output_format"] = "mp4"
+
+    def hook(status: dict) -> None:
+        if should_cancel is not None and should_cancel():
+            raise yt_dlp.utils.DownloadCancelled("canceled by user")
+        if on_progress is None or status.get("status") != "downloading":
+            return
+        total = status.get("total_bytes") or status.get("total_bytes_estimate")
+        on_progress(
+            int(status.get("downloaded_bytes") or 0),
+            int(total) if total else None,
+            status.get("speed"),
+        )
+
+    opts["progress_hooks"] = [hook]
+
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(url, download=True)
+    except yt_dlp.utils.DownloadCancelled as exc:
+        raise DownloadError("اتلغى.") from exc
+    except yt_dlp.utils.DownloadError as exc:
+        raise _translate(exc) from exc
+    except Exception as exc:  # noqa: BLE001
+        raise DownloadError(i18n.ERROR_GENERIC.format(reason=str(exc)[:300])) from exc
+
+    if info and info.get("_type") == "playlist":
+        entries = [entry for entry in (info.get("entries") or []) if entry]
+        info = entries[0] if entries else info
+
+    media_path = _pick_file(out_dir)
+    if media_path is None:
+        raise DownloadError(i18n.ERROR_GENERIC.format(reason="الملف مش موجود بعد التنزيل"))
+
+    return DownloadedFile(
+        path=media_path,
+        title=((info or {}).get("title") or media_path.stem).strip(),
+        duration=(info or {}).get("duration"),
+        uploader=((info or {}).get("uploader") or "").strip(),
+        size=media_path.stat().st_size,
+    )
+
+
+def _pick_file(out_dir: Path) -> Path | None:
+    candidates = [
+        item
+        for item in out_dir.iterdir()
+        if item.is_file() and item.suffix.lower() not in {".part", ".ytdl", ".json", ".txt"}
+    ]
+    if not candidates:
+        return None
+    return max(candidates, key=lambda item: item.stat().st_size)
+
+
+def _translate(exc: Exception) -> DownloadError:
+    """Turn a yt-dlp error into a short Arabic message."""
+    raw = str(exc)
+    lowered = raw.lower()
+    log.info("yt-dlp error: %s", raw.splitlines()[0][:300] if raw else "")
+
+    if "sign in to confirm" in lowered or "cookies" in lowered or "bot check" in lowered:
+        return DownloadError(i18n.ERROR_COOKIES, cookies=True)
+    if "private" in lowered or "login required" in lowered or "requires authentication" in lowered:
+        return DownloadError(i18n.ERROR_PRIVATE)
+    if "not available in your country" in lowered or "geo" in lowered and "block" in lowered:
+        return DownloadError(i18n.ERROR_GEO)
+    if "live stream" in lowered or "is_live" in lowered:
+        return DownloadError(i18n.ERROR_LIVE)
+    if "requested format is not available" in lowered:
+        return DownloadError(i18n.ERROR_FORMAT)
+    if "unable to obtain file audio codec" in lowered or "no audio" in lowered:
+        return DownloadError(i18n.ERROR_NO_AUDIO)
+    if "unsupported url" in lowered:
+        return DownloadError(i18n.ERROR_UNSUPPORTED)
+    if "video unavailable" in lowered or "not found" in lowered or "404" in lowered:
+        return DownloadError(i18n.ERROR_UNAVAILABLE)
+
+    first_line = raw.splitlines()[0] if raw else "سبب غير معروف"
+    cleaned = first_line.replace("ERROR: ", "").strip()
+    return DownloadError(i18n.ERROR_GENERIC.format(reason=cleaned[:300]))
