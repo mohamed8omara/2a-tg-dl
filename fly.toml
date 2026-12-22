@@ -1,0 +1,21 @@
+# Fly.io config for a bot that only talks outward (no public port).
+# Deploy:  fly launch --copy-config --no-deploy   then   fly secrets import < config.env
+#          fly deploy
+app = "2a-tg-dl"
+primary_region = "fra"
+
+[build]
+
+[processes]
+  bot = "python -m bot"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"
+
+[env]
+  DOWNLOAD_DIR = "/data/downloads"
+
+[mounts]
+  source = "data"
+  destination = "/data"
