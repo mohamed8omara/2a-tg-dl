@@ -54,7 +54,7 @@ def _as_ids(value: str) -> list[int]:
         try:
             ids.append(int(chunk))
         except ValueError as exc:
-            raise ConfigError(f"ALLOWED_USER_IDS فيه قيمة مش رقم: {chunk!r}") from exc
+            raise ConfigError(f"ALLOWED_USERS فيه قيمة مش رقم: {chunk!r}") from exc
     return ids
 
 
@@ -66,6 +66,7 @@ class Config:
     max_concurrent_downloads: int = 2
     max_links_per_message: int = 3
     allowed_user_ids: list[int] = field(default_factory=list)
+    owner_file: Path = Path("data/owner.json")
     cookies_file: Path | None = None
     download_dir: Path = Path("downloads")
     log_level: str = "INFO"
@@ -114,7 +115,10 @@ def load_config(env_path: str | Path | None = None) -> Config:
         max_links_per_message=_as_int(
             "MAX_LINKS_PER_MESSAGE", values.get("MAX_LINKS_PER_MESSAGE", ""), 3, 1
         ),
-        allowed_user_ids=_as_ids(values.get("ALLOWED_USER_IDS", "")),
+        allowed_user_ids=_as_ids(
+            values.get("ALLOWED_USERS") or values.get("ALLOWED_USER_IDS", "")
+        ),
+        owner_file=Path(values.get("OWNER_FILE") or "data/owner.json"),
         cookies_file=cookies,
         download_dir=Path(values.get("DOWNLOAD_DIR", "downloads") or "downloads"),
         log_level=values.get("LOG_LEVEL", "INFO").upper() or "INFO",

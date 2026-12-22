@@ -16,15 +16,17 @@ from telegram.error import BadRequest, TelegramError
 from telegram.ext import ContextTypes
 
 from . import downloader, i18n
+from .access import Access
 from .config import Config
+from .downloader import AudioTrack, MediaInfo, Subtitle
 from .formats import QUALITY_LADDER, build_options, human_size, next_lower
-from .keyboards import cancel_keyboard, quality_keyboard
-from .platforms import (
-    Platform,
-    detect_platform,
-    extract_urls,
-    platform_label,
+from .keyboards import (
+    audio_keyboard,
+    cancel_keyboard,
+    quality_keyboard,
+    subtitle_keyboard,
 )
+from .platforms import Platform, detect_platform, extract_urls, platform_label
 
 log = logging.getLogger(__name__)
 
@@ -35,9 +37,11 @@ VIDEO_EXTS = {".mp4", ".mov", ".m4v", ".webm", ".mkv"}
 class Pending:
     token: str
     url: str
-    info: downloader.MediaInfo
+    info: MediaInfo
     user_id: int
     created_at: float = field(default_factory=time.time)
+    subtitle: Subtitle | None = None
+    audio_lang: str | None = None
 
 
 class PendingStore:
@@ -48,7 +52,7 @@ class PendingStore:
         self.max_items = max_items
         self._items: dict[str, Pending] = {}
 
-    def put(self, url: str, info: downloader.MediaInfo, user_id: int) -> Pending:
+    def put(self, url: str, info: MediaInfo, user_id: int) -> Pending:
         self._sweep()
         token = uuid.uuid4().hex[:10]
         pending = Pending(token=token, url=url, info=info, user_id=user_id)
@@ -74,21 +78,46 @@ class PendingStore:
 
 
 class Bot:
-    def __init__(self, cfg: Config):
+    def __init__(self, cfg: Config, access: Access | None = None):
         self.cfg = cfg
+        self.access = access or Access(cfg.owner_file, cfg.allowed_user_ids)
         self.pending = PendingStore()
         self.semaphore = asyncio.Semaphore(cfg.max_concurrent_downloads)
         self.busy_users: set[int] = set()
         self.cancel_flags: dict[str, bool] = {}
 
+    # ---------- access ----------
+
+    def _gate(self, user_id: int) -> bool:
+        return self.access.can_use(user_id)
+
     # ---------- commands ----------
 
     async def start(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         user = update.effective_user
+        message = update.effective_message
+        if user is None or message is None:
+            return
+
+        if self.access.owner is None and self.access.claim(user.id):
+            log.info("أول مستخدم بقى المالك: %s", user.id)
+            await message.reply_text(i18n.OWNER_CLAIMED.format(user_id=user.id))
+            await message.reply_text(
+                i18n.START.format(name=(user.first_name or "يا صاحبي"))
+            )
+            return
+
+        if not self._gate(user.id):
+            await message.reply_text(i18n.NOT_ALLOWED)
+            return
+
         name = (user.first_name if user else "") or "يا صاحبي"
-        await update.effective_message.reply_text(i18n.START.format(name=name))
+        await message.reply_text(i18n.START.format(name=name))
 
     async def help(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        user = update.effective_user
+        if user is None or not self._gate(user.id):
+            return
         await update.effective_message.reply_text(
             i18n.HELP.format(
                 max_mb=self.cfg.max_upload_mb, max_min=self.cfg.max_duration_min
@@ -98,12 +127,53 @@ class Bot:
     async def whoami(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         user = update.effective_user
         chat = update.effective_chat
+        if user is None:
+            return
+        role = "المالك" if user.id == self.access.owner else "مستخدم مسموح"
+        if not self._gate(user.id):
+            role = "مش مسموح"
         await update.effective_message.reply_text(
-            f"user id: {user.id}\nchat id: {chat.id}"
+            f"user id: {user.id}\nchat id: {chat.id}\n{role}"
         )
 
     async def ping(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        user = update.effective_user
+        if user is None or not self._gate(user.id):
+            return
         await update.effective_message.reply_text("شغّال ✅")
+
+    async def adduser(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """Owner only: /adduser <id> lets one more person use the bot."""
+        user = update.effective_user
+        if user is None or user.id != self.access.owner:
+            await update.effective_message.reply_text(i18n.OWNER_ONLY)
+            return
+        args = context.args or []
+        if not args or not args[0].lstrip("-").isdigit():
+            await update.effective_message.reply_text(
+                "اكتب: /adduser 123456789\n(الرقم من /id عند الشخص التاني)"
+            )
+            return
+        target = int(args[0])
+        if self.access.add(target):
+            await update.effective_message.reply_text(f"تمت الإضافة: {target}")
+        else:
+            await update.effective_message.reply_text("الرقم ده مضاف بالفعل.")
+
+    async def deluser(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        user = update.effective_user
+        if user is None or user.id != self.access.owner:
+            await update.effective_message.reply_text(i18n.OWNER_ONLY)
+            return
+        args = context.args or []
+        if not args or not args[0].lstrip("-").isdigit():
+            await update.effective_message.reply_text("اكتب: /deluser 123456789")
+            return
+        target = int(args[0])
+        if self.access.remove(target):
+            await update.effective_message.reply_text(f"اتشال: {target}")
+        else:
+            await update.effective_message.reply_text("الرقم ده مش موجود في القائمة.")
 
     # ---------- incoming link ----------
 
@@ -112,7 +182,9 @@ class Bot:
         user = update.effective_user
         if message is None or user is None:
             return
-        if not self.cfg.is_allowed(user.id):
+
+        if not self._gate(user.id):
+            log.info("مستخدم مرفوض: %s", user.id)
             await message.reply_text(i18n.NOT_ALLOWED)
             return
 
@@ -137,9 +209,6 @@ class Bot:
         user = update.effective_user
         platform = detect_platform(url)
 
-        if platform is Platform.THREADS:
-            await message.reply_text(i18n.THREADS_UNSUPPORTED)
-            return
         if platform is Platform.OTHER:
             await message.reply_text(i18n.OTHER_SITE)
             return
@@ -163,20 +232,42 @@ class Bot:
             )
             return
 
-        log.info("probe ok: %s | %s | %s", platform.value, info.title[:80], info.duration)
+        log.info(
+            "probe ok: %s | %s | %s | subs=%d audio=%d",
+            platform.value,
+            info.title[:60],
+            info.duration,
+            len(info.subtitles),
+            len(info.audio_tracks),
+        )
         pending = self.pending.put(url, info, user.id)
+        await self._render_menu(status, pending, platform)
+
+    async def _render_menu(self, status, pending: Pending, platform=None) -> None:
+        info = pending.info
         options = build_options(info.estimates)
         caption = i18n.READY.format(
             title=_escape(info.title), duration=i18n.duration_line(info.duration)
         )
         if info.uploader:
-            caption += f"\n<i>{_escape(info.uploader)}</i> · {platform_label(platform)}"
+            caption += f"\n<i>{_escape(info.uploader)}</i>"
+        if platform is not None:
+            caption += f" · {platform_label(platform)}"
+        chosen = _chosen_line(pending)
+        if chosen:
+            caption += f"\n{chosen}"
 
         await status.edit_text(
             caption,
             parse_mode=ParseMode.HTML,
             reply_markup=quality_keyboard(
-                pending.token, options, self.cfg.max_upload_bytes, info.audio_bytes
+                pending.token,
+                options,
+                self.cfg.max_upload_bytes,
+                info.audio_bytes,
+                single_format=info.single_format,
+                subtitles=info.subtitles,
+                audio_tracks=info.audio_tracks,
             ),
         )
 
@@ -189,16 +280,16 @@ class Bot:
             return
         await query.answer()
 
-        try:
-            action, token, *rest = (query.data or "").split("|")
-        except ValueError:
-            return
-
-        if not self.cfg.is_allowed(user.id):
+        if not self._gate(user.id):
             await query.edit_message_text(i18n.NOT_ALLOWED)
             return
 
+        parts = (query.data or "").split("|")
+        if len(parts) < 2:
+            return
+        action, token, *rest = parts
         log.info("زرار: %s من user=%s", action, user.id)
+
         if action == "c":
             self.cancel_flags[token] = True
             self.pending.drop(token)
@@ -215,11 +306,48 @@ class Bot:
             await query.edit_message_text("الأزرار دي مش بتاعتك.")
             return
 
-        self.pending.drop(token)
-        choice = rest[0] if rest else ""
-        context.application.create_task(
-            self._run_job(query, user.id, pending, choice)
-        )
+        if action == "sub":
+            await query.edit_message_text(
+                i18n.PICK_SUBTITLE,
+                reply_markup=subtitle_keyboard(
+                    token, pending.info.subtitles, _sub_key(pending.subtitle)
+                ),
+            )
+            return
+
+        if action == "aud":
+            await query.edit_message_text(
+                i18n.PICK_AUDIO,
+                reply_markup=audio_keyboard(
+                    token, pending.info.audio_tracks, pending.audio_lang
+                ),
+            )
+            return
+
+        if action == "subp":
+            value = rest[0] if rest else "none"
+            pending.subtitle = None if value == "none" else _find_subtitle(
+                pending.info.subtitles, value
+            )
+            await self._render_menu(query.message, pending)
+            return
+
+        if action == "audp":
+            value = rest[0] if rest else "none"
+            pending.audio_lang = None if value == "none" else value
+            await self._render_menu(query.message, pending)
+            return
+
+        if action == "back":
+            await self._render_menu(query.message, pending)
+            return
+
+        if action == "q":
+            choice = rest[0] if rest else ""
+            self.pending.drop(token)
+            context.application.create_task(
+                self._run_job(query, user.id, pending, choice)
+            )
 
     # ---------- the job ----------
 
@@ -227,11 +355,15 @@ class Bot:
         cfg = self.cfg
         message: Message = query.message
         audio = choice == "a"
-        try:
-            height = None if audio else int(choice)
-        except ValueError:
-            await _safe_edit(query, "اختيار مش معروف. ابعت اللينك تاني.")
-            return
+        height: int | None
+        if audio or choice in {"best", ""}:
+            height = None
+        else:
+            try:
+                height = int(choice)
+            except ValueError:
+                await _safe_edit(query, "اختيار مش معروف. ابعت اللينك تاني.")
+                return
 
         if user_id in self.busy_users:
             await query.edit_message_text(i18n.QUEUE_BUSY)
@@ -316,6 +448,18 @@ class Bot:
                 )
             return result, None
 
+        if pending.info.single_format:
+            result = await self._download_once(
+                pending, job_dir, message, audio=False, height=None
+            )
+            if result.size > max_bytes:
+                raise downloader.DownloadError(
+                    i18n.TOO_BIG.format(
+                        size=human_size(result.size), max_mb=cfg.max_upload_mb
+                    )
+                )
+            return result, None
+
         ladder: list[int] = []
         current: int | None = height or QUALITY_LADDER[0]
         while current:
@@ -378,6 +522,9 @@ class Bot:
             job_dir,
             height=height,
             audio=audio,
+            audio_lang=pending.audio_lang,
+            subtitle=pending.subtitle,
+            title_override=pending.info.title,
             on_progress=on_progress,
             should_cancel=lambda: self.cancel_flags.get(token, False),
         )
@@ -397,9 +544,7 @@ class Bot:
                     duration=int(result.duration) if result.duration else None,
                     caption=caption[:1024],
                 )
-                return
-
-            if result.path.suffix.lower() in VIDEO_EXTS:
+            elif result.path.suffix.lower() in VIDEO_EXTS:
                 try:
                     await bot.send_video(
                         chat_id=chat_id,
@@ -409,23 +554,60 @@ class Bot:
                         duration=int(result.duration) if result.duration else None,
                         filename=result.path.name,
                     )
-                    return
                 except BadRequest as exc:
                     log.warning("send_video rejected (%s), sending as document", exc)
                     handle.seek(0)
+                    await bot.send_document(
+                        chat_id=chat_id,
+                        document=handle,
+                        caption=caption[:1024],
+                        filename=result.path.name,
+                    )
+            else:
+                await bot.send_document(
+                    chat_id=chat_id,
+                    document=handle,
+                    caption=caption[:1024],
+                    filename=result.path.name,
+                )
 
-            await bot.send_document(
-                chat_id=chat_id,
-                document=handle,
-                caption=caption[:1024],
-                filename=result.path.name,
-            )
+        for extra in result.extras:
+            with open(extra, "rb") as extra_handle:
+                await bot.send_document(
+                    chat_id=chat_id,
+                    document=extra_handle,
+                    caption=f"💬 ترجمة · {extra.suffix.lstrip('.').upper()}",
+                    filename=extra.name,
+                )
 
     async def _chat_action(self, message: Message, action: str) -> None:
         try:
             await message.get_bot().send_chat_action(chat_id=message.chat_id, action=action)
         except TelegramError:
             pass
+
+
+def _sub_key(item: Subtitle | None) -> str | None:
+    if item is None:
+        return None
+    return f"{item.code}:{'auto' if item.auto else 'manual'}"
+
+
+def _find_subtitle(subtitles: list[Subtitle], value: str) -> Subtitle | None:
+    for item in subtitles:
+        if _sub_key(item) == value:
+            return item
+    return None
+
+
+def _chosen_line(pending: Pending) -> str:
+    parts: list[str] = []
+    if pending.subtitle is not None:
+        auto = " تلقائي" if pending.subtitle.auto else ""
+        parts.append(f"💬 الترجمة: {pending.subtitle.name}{auto}")
+    if pending.audio_lang:
+        parts.append(f"🔊 الصوت: {downloader.lang_name(pending.audio_lang)}")
+    return " · ".join(parts)
 
 
 def _escape(text: str) -> str:

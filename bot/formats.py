@@ -20,26 +20,35 @@ QUALITY_LABELS = {
 UNKNOWN_SIZE = "الحجم غير معروف"
 
 
-def video_format(height: int, need_ffmpeg: bool = True) -> str:
-    """yt-dlp format string for a max height.
+def _audio_selector(lang: str | None) -> str:
+    return f"ba[language={lang}]" if lang else "ba"
+
+
+def video_format(height: int, need_ffmpeg: bool = True, audio_lang: str | None = None) -> str:
+    """yt-dlp format string for a max height and an optional audio language.
 
     With ffmpeg we take the best video stream up to the height and merge the
-    best audio. Without ffmpeg we can only accept a single pre-muxed file.
+    chosen audio. Without ffmpeg we can only accept a single pre-muxed file.
     """
+    audio = _audio_selector(audio_lang)
     if not need_ffmpeg:
+        if audio_lang:
+            return f"b[height<={height}][language={audio_lang}]/b[height<={height}]/b"
         return (
             f"b[height<={height}][ext=mp4]/b[height<={height}]/"
             f"b[ext=mp4]/b"
         )
     return (
-        f"bv*[height<={height}][ext=mp4]+ba[ext=m4a]/"
+        f"bv*[height<={height}][ext=mp4]+{audio}[ext=m4a]/"
         f"b[height<={height}][ext=mp4]/"
-        f"bv*[height<={height}]+ba/"
+        f"bv*[height<={height}]+{audio}/"
         f"b[height<={height}]/b"
     )
 
 
-def audio_format() -> str:
+def audio_format(lang: str | None = None) -> str:
+    if lang:
+        return f"ba[language={lang}]/ba/b"
     return "bestaudio/best"
 
 

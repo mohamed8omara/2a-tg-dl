@@ -23,6 +23,8 @@ COMMANDS = [
     BotCommand("start", "ابدأ من هنا"),
     BotCommand("help", "طريقة الاستخدام والحدود"),
     BotCommand("id", "رقم حسابك على تلجرام"),
+    BotCommand("adduser", "السماح لحد تاني (للمالك)"),
+    BotCommand("deluser", "إلغاء السماح (للمالك)"),
     BotCommand("ping", "اختبار إن البوت شغّال"),
 ]
 
@@ -42,6 +44,8 @@ def build_application(cfg: Config) -> Application:
     app.add_handler(CommandHandler("help", handlers.help))
     app.add_handler(CommandHandler("id", handlers.whoami))
     app.add_handler(CommandHandler("ping", handlers.ping))
+    app.add_handler(CommandHandler("adduser", handlers.adduser))
+    app.add_handler(CommandHandler("deluser", handlers.deluser))
     app.add_handler(CallbackQueryHandler(handlers.on_callback))
     app.add_handler(
         MessageHandler(filters.TEXT & ~filters.COMMAND, handlers.on_message)

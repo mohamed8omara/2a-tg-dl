@@ -38,10 +38,13 @@ def check(cfg: Config | None, error: str | None, test_url: str | None) -> int:
         print(f"حد الحجم    : {cfg.max_upload_mb} ميجا")
         print(f"أقصى مدة    : {cfg.max_duration_min} دقيقة")
         print(f"كوكيز        : {cfg.cookies_file or 'مفيش'}")
-        print(
-            "المستخدمون   : "
-            + (", ".join(str(i) for i in cfg.allowed_user_ids) if cfg.allowed_user_ids else "مفتوح للكل")
-        )
+        from .access import Access
+
+        access = Access(cfg.owner_file, cfg.allowed_user_ids)
+        owner = access.owner
+        print(f"المالك       : {owner if owner else 'لسه محدش عمل /start'}")
+        extra = [u for u in access.allowed() if u != owner]
+        print("مسموح إضافي  : " + (", ".join(str(u) for u in extra) if extra else "مفيش"))
 
     if test_url and cfg:
         print(f"\nبجرّب استخراج بيانات: {test_url}")

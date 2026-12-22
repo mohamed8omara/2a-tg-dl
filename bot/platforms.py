@@ -42,6 +42,7 @@ THREADS_HOSTS = {"threads.net", "www.threads.net", "threads.com", "www.threads.c
 
 URL_RE = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
 YOUTUBE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
+THREADS_POST_RE = re.compile(r"/post/([A-Za-z0-9_-]+)")
 
 # Query params that only carry tracking and should be stripped before download.
 TRACKING_PARAMS = {
@@ -157,6 +158,16 @@ def youtube_video_id(url: str) -> str | None:
         candidate = parts[1]
         return candidate if YOUTUBE_ID_RE.match(candidate) else None
     return None
+
+
+def threads_post_id(url: str) -> str | None:
+    """The post id from a Threads link, used to build its embed URL."""
+    try:
+        path = urlparse(url).path or ""
+    except ValueError:
+        return None
+    match = THREADS_POST_RE.search(path)
+    return match.group(1) if match else None
 
 
 def platform_label(platform: Platform) -> str:
