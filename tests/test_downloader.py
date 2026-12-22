@@ -66,3 +66,33 @@ def test_pending_store_evicts_oldest():
     store.put("b", downloader.MediaInfo(url="b", title="b"), user_id=1)
     store.put("c", downloader.MediaInfo(url="c", title="c"), user_id=1)
     assert store.get(first.token) is None
+
+
+def test_translate_empty_media_is_not_cookies():
+    err = downloader._translate(
+        yt_dlp.utils.DownloadError(
+            "ERROR: [Instagram] X: Instagram sent an empty media response. "
+            "Check if this post is accessible in your browser without being logged-in. "
+            "If it is not, then use --cookies-from-browser"
+        )
+    )
+    assert err.cookies is False
+    assert "مش لاقي الفيديو" in err.message
+
+
+def test_translate_site_blocked():
+    err = downloader._translate(
+        yt_dlp.utils.DownloadError(
+            "ERROR: [TikTok] 123: Unexpected response from webpage request"
+        )
+    )
+    assert "بيحجب" in err.message
+
+
+def test_translate_no_audio():
+    err = downloader._translate(
+        yt_dlp.utils.DownloadError(
+            "ERROR: Postprocessing: WARNING: unable to obtain file audio codec with ffprobe"
+        )
+    )
+    assert "مفيش فيه صوت" in err.message

@@ -220,6 +220,12 @@ def _translate(exc: Exception) -> DownloadError:
     lowered = raw.lower()
     log.info("yt-dlp error: %s", raw.splitlines()[0][:300] if raw else "")
 
+    if "unable to obtain file audio codec" in lowered or "no audio" in lowered:
+        return DownloadError(i18n.ERROR_NO_AUDIO)
+    if "empty media response" in lowered or "empty response" in lowered:
+        return DownloadError(i18n.ERROR_EMPTY_MEDIA)
+    if "unexpected response from webpage request" in lowered:
+        return DownloadError(i18n.ERROR_SITE_BLOCKED)
     if "sign in to confirm" in lowered or "cookies" in lowered or "bot check" in lowered:
         return DownloadError(i18n.ERROR_COOKIES, cookies=True)
     if "private" in lowered or "login required" in lowered or "requires authentication" in lowered:
@@ -230,8 +236,6 @@ def _translate(exc: Exception) -> DownloadError:
         return DownloadError(i18n.ERROR_LIVE)
     if "requested format is not available" in lowered:
         return DownloadError(i18n.ERROR_FORMAT)
-    if "unable to obtain file audio codec" in lowered or "no audio" in lowered:
-        return DownloadError(i18n.ERROR_NO_AUDIO)
     if "unsupported url" in lowered:
         return DownloadError(i18n.ERROR_UNSUPPORTED)
     if "video unavailable" in lowered or "not found" in lowered or "404" in lowered:
