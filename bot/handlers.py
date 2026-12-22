@@ -117,6 +117,7 @@ class Bot:
             return
 
         urls = extract_urls(message.text or "", limit=10)
+        log.info("رسالة من user=%s chat=%s: %d لينك", user.id, message.chat_id, len(urls))
         if not urls:
             await message.reply_text(i18n.NO_LINK)
             return
@@ -162,6 +163,7 @@ class Bot:
             )
             return
 
+        log.info("probe ok: %s | %s | %s", platform.value, info.title[:80], info.duration)
         pending = self.pending.put(url, info, user.id)
         options = build_options(info.estimates)
         caption = i18n.READY.format(
@@ -196,6 +198,7 @@ class Bot:
             await query.edit_message_text(i18n.NOT_ALLOWED)
             return
 
+        log.info("زرار: %s من user=%s", action, user.id)
         if action == "c":
             self.cancel_flags[token] = True
             self.pending.drop(token)
@@ -259,6 +262,12 @@ class Bot:
                 await _safe_edit(query, i18n.ERROR_GENERIC.format(reason="خطأ غير متوقع"))
                 return
 
+            log.info(
+                "تم التنزيل: %s (%s) للمستخدم %s",
+                result.path.name[:80],
+                human_size(result.size),
+                user_id,
+            )
             try:
                 await query.edit_message_text(i18n.SENDING)
                 caption = f"{result.title}\n📦 {human_size(result.size)}"
@@ -267,6 +276,7 @@ class Bot:
                         max_mb=cfg.max_upload_mb, height=downgraded
                     )
                 await self._send_result(message, result, caption, audio=audio)
+                log.info("تم الإرسال لـ chat=%s (%s)", message.chat_id, human_size(result.size))
                 done = i18n.DONE_AUDIO if audio else i18n.DONE_VIDEO
                 await _safe_edit(query, f"{done} · {human_size(result.size)}")
             except BadRequest as exc:
