@@ -50,6 +50,35 @@
 
 البوت بيستخدم الرفع المباشر (٥٠ ميجا). لو شغّلت `local Bot API server` حط `MAX_UPLOAD_MB=2000` و`TELEGRAM_API_BASE` في الإعدادات.
 
+## التشغيل على أندرويد (Termux)
+
+ينفع البوت يشتغل ٢٤ ساعة على موبايل أندرويد قديم، من غير سيرفر ولا كارت.
+
+**تنزيل Termux:** من [F-Droid](https://f-droid.org/packages/com.termux/) أو من [GitHub](https://github.com/termux/termux-app/releases). نسخة Google Play قديمة ومكسورة، متستخدمهاش.
+
+**أمر واحد يعمل كل حاجة:**
+
+```bash
+pkg install -y git && git clone https://github.com/mohamed8omara/2a-tg-dl.git ~/2a-tg-dl && bash ~/2a-tg-dl/install-termux.sh
+```
+
+السكربت بيعمل: تحديث الحزم، تثبيت python و python-pip و ffmpeg و git و tmux، تنزيل الكود، تثبيت المكتبات، وتجهيز `config.env`. آمن لو شغّلته تاني، بيحدّث بدل ما يبوّظ.
+
+**بعدها:**
+
+```bash
+bash ~/2a-tg-dl/set-token.sh     # الصق التوكن من BotFather
+bash ~/2a-tg-dl/run-termux.sh    # تشغيل البوت
+```
+
+**عشان أندرويد ما يقفلوش:**
+- السكربت بينده `termux-wake-lock` لوحده.
+- من إعدادات الموبايل: التطبيقات ← Termux ← البطارية ← **غير مقيّد** (Unrestricted).
+- على سامسونج: التطبيقات ← Termux ← **متوقفش التطبيق**، وشيله من «التطبيقات اللي بتنام».
+- لو قفلت Termux نفسه البوت بيقف. عشان يفضل شغال: `pkg install tmux` ثم `tmux new -s bot` وبعدين شغّل البوت، وارجع بـ `tmux attach -t bot`.
+
+**الحزم وليه:** `python` (3.14 على Termux، وفيه pip)، `python-pip` (Termux بيفصله عن python)، `ffmpeg` (دمج الفيديو مع الصوت وتحويل MP3)، `git` (الكود والتحديث)، `tmux` (اختياري للتشغيل في الخلفية). مفيش `imageio-ffmpeg` في نسخة أندرويد لأن ffmpeg بيتثبت من Termux، وده بيوفر حوالي ٣٠ ميجا.
+
 ## نسخة ويندوز جاهزة (من غير أي تثبيت)
 
 نزّل `2A-DL-Bot-Windows.zip` من [صفحة الإصدارات](https://github.com/mohamed8omara/2a-tg-dl/releases/latest)، أو من اللينك المباشر:

@@ -12,7 +12,7 @@ fi
 printf '\nافتح تلجرام ← @BotFather ← /newbot ← هيبعتلك توكن.\n'
 printf 'الصق التوكن هنا وبعدين Enter:\n\n> '
 
-IFS= read -r TOKEN
+IFS= read -r TOKEN || true
 TOKEN="$(printf '%s' "$TOKEN" | tr -d '[:space:]')"
 
 if [ -z "$TOKEN" ]; then
