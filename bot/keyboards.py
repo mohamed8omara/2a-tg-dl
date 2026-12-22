@@ -11,7 +11,7 @@ from .formats import QualityOption, audio_label
 def quality_keyboard(
     token: str,
     options: list[QualityOption],
-    max_bytes: int,
+    max_bytes: int | None,
     audio_bytes: int | None = None,
     *,
     single_format: bool = False,
@@ -29,7 +29,11 @@ def quality_keyboard(
         rows.append([InlineKeyboardButton(label, callback_data=f"q|{token}|best")])
     else:
         for option in options:
-            fits = option.approx_bytes is None or option.approx_bytes <= max_bytes
+            fits = (
+                max_bytes is None
+                or option.approx_bytes is None
+                or option.approx_bytes <= max_bytes
+            )
             label = option.label if fits else f"{option.label} ⚠️"
             rows.append(
                 [InlineKeyboardButton(label, callback_data=f"q|{token}|{option.height}")]

@@ -55,6 +55,21 @@ def _as_optional_id(value: str) -> int | None:
         raise ConfigError(f"OWNER_ID لازم يكون رقم تلجرام صحيح، مش {value!r}") from exc
 
 
+def _as_bool(value: str, default: bool = False) -> bool:
+    text = (value or "").strip().lower()
+    if not text:
+        return default
+    return text in {"1", "true", "yes", "on", "y", "نعم", "شغال"}
+
+
+def _default_save_dir() -> Path:
+    """Where downloaded files go on the phone when SAVE_LOCAL is on."""
+    shared = Path("/sdcard/Download")
+    if shared.is_dir():
+        return shared / "2A-DL"
+    return Path("downloads")
+
+
 def _as_ids(value: str) -> list[int]:
     ids: list[int] = []
     for chunk in value.replace(";", ",").split(","):
@@ -82,6 +97,8 @@ class Config:
     apify_usage_file: Path = Path("data/apify_usage.json")
     cookies_file: Path | None = None
     download_dir: Path = Path("downloads")
+    save_local: bool = False
+    save_dir: Path = Path("/sdcard/Download/2A-DL")
     log_level: str = "INFO"
     telegram_api_base: str = ""
     ffmpeg_path: str = ""
@@ -141,6 +158,12 @@ def load_config(env_path: str | Path | None = None) -> Config:
         apify_usage_file=Path(values.get("APIFY_USAGE_FILE") or "data/apify_usage.json"),
         cookies_file=cookies,
         download_dir=Path(values.get("DOWNLOAD_DIR", "downloads") or "downloads"),
+        save_local=_as_bool(values.get("SAVE_LOCAL", "")),
+        save_dir=(
+            Path(values["SAVE_DIR"]).expanduser()
+            if values.get("SAVE_DIR", "").strip()
+            else _default_save_dir()
+        ),
         log_level=values.get("LOG_LEVEL", "INFO").upper() or "INFO",
         telegram_api_base=values.get("TELEGRAM_API_BASE", "").strip(),
         ffmpeg_path=values.get("FFMPEG_PATH", "").strip(),

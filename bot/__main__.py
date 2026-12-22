@@ -63,6 +63,19 @@ def check(cfg: Config | None, error: str | None, test_url: str | None) -> int:
         extra = [u for u in access.allowed() if u != owner]
         print("مسموح إضافي  : " + (", ".join(str(u) for u in extra) if extra else "مفيش"))
         print(f"حد Apify     : {cfg.apify_monthly_limit} استدعاء/شهر")
+        if cfg.save_local:
+            folder = Path(cfg.save_dir)
+            note = "✓ قابل للكتابة"
+            try:
+                folder.mkdir(parents=True, exist_ok=True)
+                probe = folder / ".2a-write-test"
+                probe.write_text("x", encoding="utf-8")
+                probe.unlink()
+            except OSError as exc:
+                note = f"✗ مش قادر أكتب فيه ({exc.strerror or exc}) — شغّل termux-setup-storage"
+            print(f"الحفظ المحلي : مفعّل → {folder}  {note}")
+        else:
+            print("الحفظ المحلي : مقفول (بيرفع على تلجرام)")
 
     if test_url and cfg:
         print(f"\nبجرّب استخراج بيانات: {test_url}")

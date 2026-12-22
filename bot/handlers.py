@@ -266,6 +266,8 @@ class Bot:
         chosen = _chosen_line(pending)
         if chosen:
             caption += f"\n{chosen}"
+        if self.cfg.save_local:
+            caption += "\n" + i18n.SAVE_LOCAL_HINT
 
         await status.edit_text(
             caption,
@@ -273,7 +275,7 @@ class Bot:
             reply_markup=quality_keyboard(
                 pending.token,
                 options,
-                self.cfg.max_upload_bytes,
+                None if self.cfg.save_local else self.cfg.max_upload_bytes,
                 info.audio_bytes,
                 single_format=info.single_format,
                 subtitles=info.subtitles,
@@ -413,6 +415,22 @@ class Bot:
                 human_size(result.size),
                 user_id,
             )
+            if cfg.save_local:
+                try:
+                    saved = _move_to_phone(result, Path(cfg.save_dir))
+                except OSError as exc:
+                    log.warning("مش قادر أحفظ على الموبايل: %s", exc)
+                    await _safe_edit(query, i18n.SAVE_FAILED.format(dir=cfg.save_dir))
+                    return
+                log.info(
+                    "اتحفظ على الموبايل: %s (%s)", saved, human_size(result.size)
+                )
+                await _safe_edit(
+                    query,
+                    i18n.SAVED_LOCAL.format(path=saved, size=human_size(result.size)),
+                )
+                return
+
             try:
                 await query.edit_message_text(i18n.SENDING)
                 caption = f"{result.title}\n📦 {human_size(result.size)}"
@@ -451,13 +469,14 @@ class Bot:
     ) -> tuple[downloader.DownloadedFile, int | None]:
         """Download at the chosen quality, stepping down until it fits Telegram."""
         cfg = self.cfg
-        max_bytes = cfg.max_upload_bytes
+        # On the phone the Telegram size limit does not apply: keep the quality asked for.
+        max_bytes = None if cfg.save_local else cfg.max_upload_bytes
 
         if audio:
             result = await self._download_once(
                 pending, job_dir, message, audio=True, height=None
             )
-            if result.size > max_bytes:
+            if max_bytes is not None and result.size > max_bytes:
                 raise downloader.DownloadError(
                     i18n.TOO_BIG_AUDIO.format(
                         size=human_size(result.size), max_mb=cfg.max_upload_mb
@@ -469,7 +488,7 @@ class Bot:
             result = await self._download_once(
                 pending, job_dir, message, audio=False, height=None
             )
-            if result.size > max_bytes:
+            if max_bytes is not None and result.size > max_bytes:
                 raise downloader.DownloadError(
                     i18n.TOO_BIG.format(
                         size=human_size(result.size), max_mb=cfg.max_upload_mb
@@ -491,7 +510,7 @@ class Bot:
                 pending, job_dir, message, audio=False, height=attempt_height
             )
             last = result
-            if result.size <= max_bytes:
+            if max_bytes is None or result.size <= max_bytes:
                 return result, None if index == 0 else attempt_height
             shutil.rmtree(job_dir, ignore_errors=True)
             job_dir.mkdir(parents=True, exist_ok=True)
@@ -625,6 +644,32 @@ def _chosen_line(pending: Pending) -> str:
     if pending.audio_lang:
         parts.append(f"🔊 الصوت: {downloader.lang_name(pending.audio_lang)}")
     return " · ".join(parts)
+
+
+def _unique_path(folder: Path, name: str) -> Path:
+    target = folder / name
+    if not target.exists():
+        return target
+    stem, suffix = target.stem, target.suffix
+    for counter in range(2, 1000):
+        candidate = folder / f"{stem} ({counter}){suffix}"
+        if not candidate.exists():
+            return candidate
+    return folder / f"{stem}-{int(time.time())}{suffix}"
+
+
+def _move_to_phone(result: "downloader.DownloadedFile", folder: Path) -> Path:
+    """Move the downloaded file (and subtitles) out of the temp folder."""
+    folder.mkdir(parents=True, exist_ok=True)
+    final = _unique_path(folder, result.path.name)
+    shutil.move(str(result.path), str(final))
+    for extra in result.extras:
+        try:
+            shutil.move(str(extra), str(_unique_path(folder, extra.name)))
+        except OSError as exc:  # the video is safe; the subtitle is a nice-to-have
+            log.warning("مش قادر أنقل الترجمة: %s", exc)
+    result.path = final
+    return final
 
 
 def _escape(text: str) -> str:
