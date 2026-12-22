@@ -71,7 +71,9 @@ pkg install -y git && git clone https://github.com/mohamed8omara/2a-tg-dl.git ~/
 
 ```bash
 bash ~/2a-tg-dl/set-token.sh     # الصق التوكن من BotFather
-bash ~/2a-tg-dl/run-termux.sh    # تشغيل البوت
+bash ~/2a-tg-dl/run-termux.sh    # شغّل البوت مرة، وابعتله /id عشان تعرف رقمك
+bash ~/2a-tg-dl/set-owner.sh     # حط رقمك (OWNER_ID) — من غيره البوت بيقفل في وش الكل
+bash ~/2a-tg-dl/run-termux.sh    # شغّله تاني، وخلاص
 ```
 
 **تحديث البوت بعد أي نسخة جديدة** (وقّف البوت بـ Ctrl+C الأول):
@@ -79,6 +81,8 @@ bash ~/2a-tg-dl/run-termux.sh    # تشغيل البوت
 ```bash
 cd ~/2a-tg-dl && git pull && bash run-termux.sh
 ```
+
+لو ظهر تحذير إن `OWNER_ID` ناقص، شغّل `bash set-owner.sh` مرة واحدة وبعدين `bash run-termux.sh` تاني.
 
 **عشان أندرويد ما يقفلوش:**
 - السكربت بينده `termux-wake-lock` لوحده.

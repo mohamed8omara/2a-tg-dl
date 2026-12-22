@@ -21,6 +21,11 @@ if ! grep -qE '^BOT_TOKEN=.+' "$DIR/config.env" 2>/dev/null; then
     exit 1
 fi
 
+if ! grep -qE '^OWNER_ID=[0-9]+' "$DIR/config.env" 2>/dev/null; then
+    printf '\n⚠️  مفيش OWNER_ID في config.env — البوت هيرفض أي حد لحد ما تحطه.\n'
+    printf '    ابعت /id للبوت، وبعدين:  bash %s/set-owner.sh\n\n' "$DIR"
+fi
+
 if command -v termux-wake-lock >/dev/null 2>&1; then
     termux-wake-lock 2>/dev/null || true
     trap 'termux-wake-unlock 2>/dev/null || true' EXIT INT TERM
