@@ -154,3 +154,51 @@ def test_run_job_reports_download_error(tmp_path, monkeypatch):
     asyncio.run(bot._run_job(query, 2, pending, "480"))
     assert any("مش موجود" in text for text in query.edits)
     assert not stub.calls
+
+
+def test_ladder_steps_down_when_file_too_big(tmp_path, monkeypatch):
+    from bot import downloader as dl
+    from bot.handlers import Pending
+
+    sizes = {1080: 80 * 1024 * 1024, 720: 60 * 1024 * 1024, 480: 10 * 1024 * 1024}
+
+    def fake_download(cfg, url, out_dir, **kwargs):
+        height = kwargs.get("height")
+        out_dir.mkdir(parents=True, exist_ok=True)
+        path = out_dir / f"clip_{height}.mp4"
+        path.write_bytes(b"x" * 16)
+        return dl.DownloadedFile(path=path, title="Clip", size=sizes[height])
+
+    monkeypatch.setattr(dl, "download", fake_download)
+    cfg = Config(bot_token="1:x", max_upload_mb=50, download_dir=str(tmp_path / "dl"))
+    bot = Bot(cfg)
+    pending = Pending(token="lad", url="u", info=dl.MediaInfo(url="u", title="Clip"), user_id=3)
+    stub = RecordingBot()
+    query = FakeQuery(StubMessage(stub))
+
+    asyncio.run(bot._run_job(query, 3, pending, "1080"))
+
+    assert stub.calls[0][0] == "video"
+    assert "480p" in stub.calls[0][1]["caption"]
+    assert not (tmp_path / "dl" / "lad").exists()
+
+
+def test_ladder_gives_up_and_reports_size(tmp_path, monkeypatch):
+    from bot import downloader as dl
+    from bot.handlers import Pending
+
+    def fake_download(cfg, url, out_dir, **kwargs):
+        out_dir.mkdir(parents=True, exist_ok=True)
+        path = out_dir / "big.mp4"
+        path.write_bytes(b"x" * 16)
+        return dl.DownloadedFile(path=path, title="Clip", size=90 * 1024 * 1024)
+
+    monkeypatch.setattr(dl, "download", fake_download)
+    cfg = Config(bot_token="1:x", max_upload_mb=50, download_dir=str(tmp_path / "dl"))
+    bot = Bot(cfg)
+    pending = Pending(token="big", url="u", info=dl.MediaInfo(url="u", title="Clip"), user_id=4)
+    stub = RecordingBot()
+    query = FakeQuery(StubMessage(stub))
+    asyncio.run(bot._run_job(query, 4, pending, "360"))
+    assert not stub.calls
+    assert any("أكبر من حد تلجرام" in text for text in query.edits)
